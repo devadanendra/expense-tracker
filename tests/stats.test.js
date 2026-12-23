@@ -234,6 +234,20 @@ test('the month-end forecast counts bills once and paces only the rest', () => {
   assert.equal(s.perDay, 330000, 'the plain average still counts everything');
 });
 
+test('the forecast counts a bill once, whatever day it is paid', () => {
+  const kos = (d) => ex(d, '09:00', 3000000, 'cat-bills', { note: 'Kos' });
+  const daily = Array.from({ length: 8 }, (_, i) => ex(`2026-12-0${i + 1}`, '12:00', 90000, 'cat-food'));
+  const past = ['2026-08-01', '2026-09-01', '2026-10-01', '2026-11-01'].map(kos);
+  const at8 = (...paid) => {
+    const s = monthSummary([...past, ...daily, ...paid.map(kos)], '2026-12', '2026-12-08');
+    return [s.paid, s.due, s.otherByEnd, s.projected];
+  };
+  assert.deepEqual(at8('2026-12-01'), [3000000, 0, 2790000, 5790000], 'on time');
+  assert.deepEqual(at8('2026-12-07'), at8('2026-12-01'), '6 days late');
+  assert.deepEqual(at8('2026-12-08'), at8('2026-12-01'), '7 days late');
+  assert.deepEqual(at8(), [0, 3000000, 2790000, 5790000], 'not yet paid');
+});
+
 test('no forecast before day 5, though the month is still the current one', () => {
   const early = monthSummary(fixture, '2026-10', '2026-10-04');
   assert.deepEqual([early.current, early.projected], [true, null]);

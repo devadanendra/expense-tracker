@@ -107,7 +107,7 @@ function safeToSpend(all, month, ym, today, fixed, s) {
   const usual = u.average;
   const spent = total(month);
   const bills = month.filter((e) => fixed.has(e.id));
-  const billsTotal = s.paid;
+  const billsTotal = total(bills);
   const { current, due } = s;
   const dueList = current ? billsDue(all, ym) : [];
   const left = usual - spent - due;
