@@ -169,8 +169,15 @@ export function monthHeader(ym, amount, actions = '') {
     </div>`;
 }
 
+// On a new month, take a page still on the old current month along; any other month was picked by
+// the owner and stays. Runs before every render and every pick, so a pick is never mistaken for it.
+export function rollMonth(state, now = localISO().slice(0, 7)) {
+  if (state.ym === state.realYm) state.ym = now;
+  state.realYm = now;
+}
+
 export function bindMonth(root, state) {
-  const go = (next) => { state.ym = next; render(); };
+  const go = (next) => { rollMonth(state); state.ym = next; render(); };
   const picker = root.querySelector('.mo-input');
   picker.addEventListener('change', () => { if (picker.value) go(picker.value); });
   root.addEventListener('click', (ev) => {
