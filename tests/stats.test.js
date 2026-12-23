@@ -128,7 +128,7 @@ test('DEFAULT_CATEGORIES: 12 unique full records ordered 0-11', () => {
   assert.deepEqual(CATEGORY_COLORS, DEFAULT_CATEGORIES.map((c) => c.color));
 });
 
-test('quickPicks: repeats only, most first, then latest; same amount, category and note count as one', () => {
+test('quickPicks: repeats only, current habits first; same amount, category and note count as one', () => {
   const picks = quickPicks([
     ex('2026-10-01', '08:00', 25000, 'cat-food', { note: 'Coffee' }),
     ex('2026-10-02', '08:00', 25000, 'cat-food', { note: 'coffee ' }),
@@ -139,7 +139,7 @@ test('quickPicks: repeats only, most first, then latest; same amount, category a
     ex('2026-10-05', '20:00', 80000, 'cat-fun', { deleted: true }),
     ex('2025-08-01', '08:00', 5000, 'cat-food'),
     ex('2025-08-02', '08:00', 5000, 'cat-food'),
-  ], 8);
+  ], '2026-10-05', 8);
   assert.deepEqual(picks, [
     { amount: 25000, categoryId: 'cat-food', note: 'Coffee', count: 3 },
     { amount: 15000, categoryId: 'cat-transport', note: 'Bus', count: 2 },
@@ -149,8 +149,40 @@ test('quickPicks: repeats only, most first, then latest; same amount, category a
 
 test('quickPicks keeps at most n', () => {
   const many = Array.from({ length: 20 }, (_, i) => ex('2026-10-10', `${10 + i}:00`, 1000 * (i % 10 + 1), 'cat-food'));
-  assert.equal(quickPicks(many).length, 8);
-  assert.deepEqual(quickPicks(many, 2).map((p) => p.amount), [10000, 9000]);
+  assert.equal(quickPicks(many, '2026-10-10').length, 8);
+  assert.deepEqual(quickPicks(many, '2026-10-10', 2).map((p) => p.amount), [10000, 9000]);
+});
+
+// One expense a day apart by `step`, `n` of them, the last on `end`.
+const habit = (end, n, step, note) => Array.from({ length: n }, (_, i) =>
+  ex(new Date(Date.parse(end) - i * step * 86400000).toISOString().slice(0, 10), '08:00', 20000, 'cat-food', { note }));
+const notes = (es, today) => quickPicks(es, today).map((p) => p.note);
+
+test('quickPicks: a recent habit beats a larger old one, though the old one still wins on count', () => {
+  const es = [...habit('2026-10-01', 90, 1, 'Old'), ...habit('2026-12-20', 9, 1, 'New')];
+  assert.deepEqual(notes(es, '2026-12-20'), ['New', 'Old']);
+  assert.deepEqual(notes([...habit('2026-12-20', 60, 3, 'Every third day'), ...habit('2026-12-20', 9, 1, 'New')], '2026-12-20'), ['New', 'Every third day']);
+  assert.equal(notes([...habit('2026-12-20', 60, 3, 'Every third day'), ...habit('2026-12-20', 5, 1, 'New')], '2026-12-20')[0], 'Every third day');
+});
+
+test('quickPicks: a purchase counts half after 14 days', () => {
+  const two = [ex('2026-12-06', '08:00', 1000, 'cat-food'), ex('2026-12-06', '09:00', 1000, 'cat-food')]; // 0.5 + 0.5
+  const near = (d) => [ex('2026-12-19', '08:00', 2000, 'cat-food'), ex(d, '08:00', 2000, 'cat-food')]; // 0.95 + ...
+  const first = (es) => quickPicks(es, '2026-12-20')[0].amount;
+  assert.equal(first([...two, ...near('2026-10-20')]), 2000); // + 0.05: just over
+  assert.equal(first([...two, ...near('2026-09-20')]), 1000); // + 0.01: just under
+});
+
+test('quickPicks: future dates weigh the same as today, and equal weights go to the most recent', () => {
+  const pair = (amount, ...dates) => dates.map((d) => ex(d, '08:00', amount, 'cat-food'));
+  const today = '2026-12-20';
+  assert.deepEqual(quickPicks([...pair(1000, today, today), ...pair(2000, '2027-01-20', today)], today).map((p) => p.amount), [2000, 1000]);
+  assert.deepEqual(quickPicks([...pair(1000, today, today, today), ...pair(2000, '2027-06-20', '2027-06-20')], today).map((p) => p.amount), [1000, 2000]);
+  // The same days, entered in another order: a tie by weight whatever the rounding, so the later hour wins.
+  const days = ['2026-12-19', '2026-12-17', '2026-12-13', '2026-12-09', '2026-12-02', '2026-11-29', '2026-11-11'];
+  const a = days.map((d) => ex(d, '08:00', 1000, 'cat-food'));
+  const b = [...days].reverse().map((d) => ex(d, '09:00', 2000, 'cat-food'));
+  for (const es of [[...a, ...b], [...b, ...a]]) assert.equal(quickPicks(es, today)[0].amount, 2000);
 });
 
 test('byCategory counts expenses', () => {

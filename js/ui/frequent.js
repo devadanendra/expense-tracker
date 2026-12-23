@@ -39,10 +39,11 @@ export async function openFrequent({ plus, pointerId }) {
     document.addEventListener('pointerup', early);
     document.addEventListener('pointercancel', early);
   }
+  const today = localISO();
   let cats;
   let picks;
   try {
-    [cats, picks] = await Promise.all([store.liveCategories(), store.liveExpenses().then((all) => quickPicks(all, 8))]);
+    [cats, picks] = await Promise.all([store.liveCategories(), store.liveExpenses().then((all) => quickPicks(all, today, 8))]);
   } catch (e) {
     isOpen = false;
     throw e;
@@ -54,7 +55,6 @@ export async function openFrequent({ plus, pointerId }) {
   picks = picks.filter((p) => cats.some((c) => c.id === p.categoryId)).slice(0, 5);
   const label = (p) => p.note || cats.find((c) => c.id === p.categoryId).name;
   const tok = Date.now();
-  const today = localISO();
   const yesterday = (() => { const d = new Date(); d.setDate(d.getDate() - 1); return localISO(d); })();
   const weekday = (iso) => { const d = new Date(`${iso}T12:00`); return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${d.getDate()}`; };
   const when = (iso, name, ic, day = weekday(iso)) => `<button type="button" role="menuitem" data-when="${iso}">
@@ -62,7 +62,7 @@ export async function openFrequent({ plus, pointerId }) {
   // The tip names the pick under a sliding finger; at rest it shows only when there is nothing to pick.
   const hint = picks.length ? '' : 'Expenses you add more than once show up here.';
 
-  // Fan from 150° to 30° around the + centre, the most repeated straight above it and the rest
+  // Fan from 150° to 30° around the + centre, the strongest habit straight above it and the rest
   // alternating outwards (left, right, ...).
   const box = plus.getBoundingClientRect();
   const cx = box.left + box.width / 2;
