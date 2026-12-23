@@ -5,7 +5,8 @@ import { icon } from '../icons.js';
 import { esc, chip, localISO, shortDate } from './home.js';
 import { toast } from './settings.js';
 
-const RADIUS = 130; // px from the + button's centre to each circle's centre
+const RADIUS = 130; // px from the + button's centre up to the top item's centre
+const LIT = 41; // px radius of a circle under the finger, with its ring (28 + 6, ×1.2 in styles.css)
 const REACH = 48; // px around a circle's centre that still selects it while sliding
 
 let isOpen = false;
@@ -62,28 +63,31 @@ export async function openFrequent({ plus, pointerId }) {
   // The tip names the pick under a sliding finger; at rest it shows only when there is nothing to pick.
   const hint = picks.length ? '' : 'Expenses you add more than once show up here.';
 
-  // Fan from 150° to 30° around the + centre, the strongest habit straight above it and the rest
-  // alternating outwards (left, right, ...).
+  // Fan in an arc over the + centre, the strongest habit straight above it and the rest alternating
+  // outwards (left, right, ...). Each item has a column of its own, `gap` wide, so no circle covers
+  // a neighbour's name; four or more spread out to the screen's sides for it.
   const box = plus.getBoundingClientRect();
   const cx = box.left + box.width / 2;
   const cy = box.top + box.height / 2;
-  const slots = picks.map((_, i) => (picks.length === 1 ? 90 : 150 - (120 * i) / (picks.length - 1)))
-    .sort((a, b) => Math.abs(a - 90) - Math.abs(b - 90) || b - a);
-  const at = (i) => {
-    const a = (Math.PI / 180) * slots[i];
-    return [cx + Math.cos(a) * RADIUS, cy - Math.sin(a) * RADIUS];
-  };
+  const reach = picks.length < 4 ? 113 : Math.min(cx - LIT - 1, 152);
+  const gap = picks.length < 2 ? Infinity : (2 * reach) / (picks.length - 1);
+  const slots = picks.map((_, i) => (picks.length < 2 ? 0 : i * gap - reach))
+    .sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
+  const at = (i) => [cx + slots[i], cy - RADIUS + (RADIUS / 2) * (slots[i] / reach) ** 2];
+  // Widest label that stays clear of its neighbours, lit ones too, and on screen when lit itself.
+  const wide = Math.min(2 * (gap - LIT), gap - 8, ((cx - reach) * 2) / 1.2 - 4, 100);
 
   const root = document.createElement('div');
   root.className = 'fq';
+  root.style.setProperty('--w', `${wide}px`);
   root.innerHTML = `<div class="fq-dim" aria-hidden="true"></div>
-  <div class="fq-tip" aria-live="polite" style="bottom:${innerHeight - cy + RADIUS + 64}px"${hint ? '' : ' hidden'}>${hint}</div>
+  <div class="fq-tip" aria-live="polite" style="bottom:${innerHeight - cy + RADIUS + 72}px"${hint ? '' : ' hidden'}>${hint}</div>
   <div class="fq-menu" role="menu" aria-label="Add for" hidden></div>
   <input class="dt-input" type="date" max="${today}" tabindex="-1" aria-hidden="true">
   <div role="menu" aria-label="Frequent expenses">${picks.map((p, i) => {
     const [x, y] = at(i);
     return `<button class="fq-it" type="button" role="menuitem" data-pick="${i}" style="left:${x}px;top:${y}px;--d:${i * 25}ms"
-      aria-label="${esc(label(p))}, Rp ${formatNum(p.amount)}">${chip(cats.find((c) => c.id === p.categoryId))}<span class="num">${formatNum(p.amount)}</span></button>`;
+      aria-label="${esc(label(p))}, Rp ${formatNum(p.amount)}">${chip(cats.find((c) => c.id === p.categoryId))}<span class="fq-l"><span class="t1">${esc(label(p))}</span><span class="num">${formatNum(p.amount)}</span></span></button>`;
   }).join('')}</div>
   <button class="fq-x" type="button" aria-label="Close" style="left:${cx}px;top:${cy}px">${icon('plus')}</button>`;
   const tip = root.querySelector('.fq-tip');
@@ -115,7 +119,7 @@ export async function openFrequent({ plus, pointerId }) {
     // Glide (.choosing transition) to the arc's top slot, centred under the menu, ~16px below it.
     el.style.left = `${innerWidth / 2}px`;
     el.style.top = `${cy - RADIUS}px`;
-    menu.style.bottom = `${innerHeight - cy + RADIUS + 66}px`;
+    menu.style.bottom = `${innerHeight - cy + RADIUS + 74}px`;
     menu.hidden = false;
     menu.querySelector('[data-when]').focus({ preventScroll: true });
   }
@@ -187,6 +191,10 @@ export async function openFrequent({ plus, pointerId }) {
   picker.addEventListener('change', () => picker.value && addOn(picker.value));
 
   document.body.append(root);
+  // An amount never gets cut: one too wide for its column (100 million and up, on a narrow phone) shrinks.
+  for (const el of root.querySelectorAll('.fq-l .num')) {
+    if (el.offsetWidth > wide) el.style.fontSize = `${(11 * wide) / el.offsetWidth}px`;
+  }
   history.pushState({ freq: tok }, '');
   addEventListener('popstate', onPop);
   document.addEventListener('keydown', onKey, true);
