@@ -1,6 +1,8 @@
 // Hand-rolled dot grouping: toLocaleString('id-ID') depends on the runtime's ICU data.
+export const groupDigits = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
 export function formatNum(n) {
-  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return groupDigits(String(Math.round(n)));
 }
 
 export function formatRp(n) {

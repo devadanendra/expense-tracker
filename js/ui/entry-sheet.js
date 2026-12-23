@@ -114,8 +114,10 @@ export async function openEntrySheet({ expense, onDone } = {}) {
     const cells = calc.chars();
     const at = calc.caret();
     const mark = (cs) => (at === 0 ? '<i class="cr"></i>' : '') + cs.map((c) => `<span class="ch${c.op ? ' op' : ''}" data-pos="${c.pos}">${esc(c.ch)}</span>${!c.sep && c.pos === at ? '<i class="cr"></i>' : ''}`).join('');
-    $('.amtIn .v').innerHTML = !hasOp && cells.length ? mark(cells) : esc(text);
-    $('.amtIn .v').style.fontSize = text.length > 13 ? '32px' : text.length > 9 ? '40px' : '';
+    const editable = !hasOp && cells.length > 0;
+    const len = editable ? cells.length : text.length; // an edit's leading zeros take room too
+    $('.amtIn .v').innerHTML = editable ? mark(cells) : esc(text);
+    $('.amtIn .v').style.fontSize = len > 13 ? '32px' : len > 9 ? '40px' : '';
     $('.expr').innerHTML = hasOp ? mark(cells) : '';
     $('[data-act=save]').disabled = busy || !calc.canSave();
     if (expense) $('[data-act=delete]').disabled = busy;

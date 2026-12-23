@@ -1,4 +1,4 @@
-import { formatNum } from './money.js';
+import { groupDigits } from './money.js';
 
 const OPS = ['+', '-', '×', '÷'];
 const MAX_DIGITS = 12;
@@ -29,7 +29,8 @@ function evaluate(tokens) {
 }
 
 // Rebuild tokens from raw text after a mid-expression edit, applying the same rules as typing:
-// no leading op, one op between numbers (the later wins), no leading zeros, MAX_DIGITS per number.
+// no leading op, one op between numbers (the later wins), MAX_DIGITS per number. Leading zeros stay:
+// 50000 without its 5 is 0000 until the digit replacing it is typed.
 // Returns the tokens and where the caret lands (count of kept chars that were before it).
 function sanitize(raw, caret) {
   const out = []; // { ch, at } per kept char
@@ -45,10 +46,7 @@ function sanitize(raw, caret) {
       out.push({ ch, at });
       return;
     }
-    const from = curStart();
-    const len = out.length - from;
-    if (len >= MAX_DIGITS) return;
-    if (len === 1 && out[from].ch === '0') out.pop(); // '05' is '5'; '00' is '0' (the new 0 re-adds)
+    if (out.length - curStart() >= MAX_DIGITS) return;
     out.push({ ch, at });
   });
   const tokens = [];
@@ -76,6 +74,12 @@ export function createCalc() {
 
   const raw = () => tokens.join('');
 
+  // Back to typing at the end: the edit is over, so leading zeros it left go ('0070' is '70').
+  function endEdit() {
+    caret = null;
+    tokens = tokens.map((t) => t.replace(/^0+(?=\d)/, ''));
+  }
+
   // Edit in the middle: insert `text` at the caret, or delete the char before it (text '').
   function editAt(text) {
     const r = raw();
@@ -83,7 +87,7 @@ export function createCalc() {
     if (from < 0) return;
     const next = r.slice(0, from) + text + r.slice(caret);
     ({ tokens, caret } = sanitize(next, from + text.length));
-    if (caret >= raw().length) caret = null;
+    if (caret >= raw().length) endEdit();
   }
 
   function press(key) {
@@ -110,7 +114,7 @@ export function createCalc() {
 
   return {
     press,
-    expression: () => tokens.map((t) => (OPS.includes(t) ? t : formatNum(Number(t)))).join(' '),
+    expression: () => tokens.map((t) => (OPS.includes(t) ? t : groupDigits(t))).join(' '),
     value,
     canSave() {
       const v = value();
@@ -135,7 +139,7 @@ export function createCalc() {
           continue;
         }
         let digits = 0;
-        for (const ch of formatNum(Number(t))) {
+        for (const ch of groupDigits(t)) {
           if (/\d/.test(ch)) {
             digits++;
             out.push({ ch, pos: pos + digits });
@@ -148,7 +152,8 @@ export function createCalc() {
     caret: () => caret,
     // Put the caret after raw char `pos`; the end (or past it) goes back to plain typing.
     setCaret(pos) {
-      caret = pos >= raw().length ? null : Math.max(0, pos);
+      if (pos >= raw().length) endEdit();
+      else caret = Math.max(0, pos);
     },
   };
 }
