@@ -164,6 +164,16 @@ test('lastMonthSoFar cuts last month at today for the month in progress, keeps a
   assert.equal(lastMonthSoFar(fixture, '2026-10', '2026-09-30').length, 0);
 });
 
+test('lastMonthSoFar: a finished February is compared with all of January', () => {
+  const es = [
+    ex('2027-01-10', '10:00', 2800000, 'cat-bills'), ex('2027-01-31', '10:00', 2000000, 'cat-shopping'),
+    ex('2027-02-10', '10:00', 2800000, 'cat-bills'),
+  ];
+  assert.equal(total(lastMonthSoFar(es, '2027-02', '2027-03-05')), 4800000);
+  assert.equal(monthSummary(es, '2027-02', '2027-03-05').diff, -2000000);
+  assert.equal(total(lastMonthSoFar(es, '2027-02', '2027-02-28')), 2800000, 'still in progress: the same days');
+});
+
 test('monthSummary: current month has a pace, a past one does not', () => {
   const now = monthSummary(fixture, '2026-10', '2026-10-13');
   assert.equal(now.perDay, Math.round(475000 / 13));

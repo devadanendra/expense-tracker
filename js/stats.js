@@ -68,11 +68,13 @@ function daysElapsed(ym, todayISO) {
   return ym === thisYm ? Number(todayISO.slice(8, 10)) : daysInMonth(ym);
 }
 
-// The month before ym over the same days, so a month in progress is not compared to a whole one.
+// The month before ym to compare it with: over the same days for the month in progress, all of it
+// for a past month (January's 31st counts against February), nothing for a future one.
 export function lastMonthSoFar(expenses, ym, todayISO) {
-  const prev = prevMonth(ym);
-  const cut = `${prev}-${pad(Math.min(daysElapsed(ym, todayISO), daysInMonth(prev)))}`;
-  return inMonth(expenses, prev).filter((e) => e.date <= cut);
+  const before = inMonth(expenses, prevMonth(ym));
+  const thisYm = todayISO.slice(0, 7);
+  if (ym !== thisYm) return ym < thisYm ? before : [];
+  return before.filter((e) => e.date.slice(8, 10) <= todayISO.slice(8, 10));
 }
 
 // Headline numbers for the reports tab. projected is the month-end total at the current
