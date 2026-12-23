@@ -74,7 +74,7 @@ export function createSync({ fetch, store }) {
     // Nothing left to send: an error saved by an earlier attempt no longer applies.
     if (!sent.length && meta.lastError && meta.lastError !== 'auth') await store.setMeta(NO_ERROR);
 
-    let { failingSince } = meta;
+    let { lastError, failingSince } = meta;
     // Categories first (stable sort), so the Sheet never holds an expense before its category.
     // Chunks go one at a time; a failed one stops the push and leaves it and the rest queued.
     sent.sort((a, b) => (a[0].kind === 'expense') - (b[0].kind === 'expense'));
@@ -86,8 +86,13 @@ export function createSync({ fetch, store }) {
       if (gen !== linkGen) return r;
       if (!r.ok) {
         const now = Date.now();
+        // A wrong passphrase stays wrong until the script answers past its passphrase check: being
+        // offline since says nothing about it.
+        const stillAuth = lastError === 'auth' && r.detail !== 'script';
         await store.setMeta({
-          lastError: r.error, lastErrorDetail: r.detail ?? null, failingSince: failingSince ?? now, failedAt: now,
+          ...(stillAuth ? { lastError: 'auth', lastErrorDetail: null } : { lastError: r.error, lastErrorDetail: r.detail ?? null }),
+          failingSince: failingSince ?? now,
+          failedAt: now,
         });
         return r;
       }
@@ -96,7 +101,7 @@ export function createSync({ fetch, store }) {
       await store.clearOutbox(chunk.map(([entry]) => entry));
       if (gen !== linkGen) return r;
       await store.setMeta({ ...NO_ERROR, lastSyncAt: Date.now() });
-      failingSince = null;
+      lastError = failingSince = null;
     }
     return { ok: true, pushed: sent.length };
   }

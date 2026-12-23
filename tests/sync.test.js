@@ -627,3 +627,57 @@ test('a push whose first chunk lands starts the failing clock anew', async (t) =
   assert.equal((await mk(store, fetch).push()).ok, false);
   assert.equal(store.meta.failingSince, 9000);
 });
+
+test('nothing left to send clears the failing clock with the error', async () => {
+  const store = fakeStore({ meta: { ...linkedMeta, lastError: 'network', lastErrorDetail: 'timeout', failingSince: 1000, failedAt: 2000 } });
+  assert.deepEqual(await mk(store, fakeFetch(() => ({ ok: true }))).push(), { ok: true, pushed: 0 });
+  assert.deepEqual([store.meta.lastError, store.meta.failingSince, store.meta.failedAt], [null, null, null]);
+});
+
+test('linking while a push clears what it sent: the old push does not stamp a sync on the new link', async () => {
+  const store = fakeStore({ meta: linkedMeta, expenses: [exp('a', 5)], outbox: [{ kind: 'expense', id: 'a', updatedAt: 5 }] });
+  const NEW = URL_.replace('AKfy', 'NEWX');
+  const fetch = fakeFetch((body) => (body.op === 'pull' ? { ok: true, expenses: [], categories: [] } : { ok: true }));
+  const sync = mk(store, fetch);
+  const { clearOutbox, setMeta } = store;
+  const stamped = [];
+  store.setMeta = (patch) => { stamped.push([store.meta.url, store.box.size]); return setMeta(patch); };
+  store.clearOutbox = async (entries) => {
+    store.clearOutbox = clearOutbox;
+    await clearOutbox(entries);
+    await sync.link('new-pass', NEW); // lands before the push hears its clear is done
+  };
+  assert.deepEqual(await sync.push(), { ok: true, pushed: 1 });
+  assert.deepEqual(fetch.calls.map((c) => [c.url === NEW, c.body.op]), [[false, 'upsert'], [true, 'pull'], [true, 'upsert']]);
+  assert.deepEqual(stamped, [[NEW, 0]], 'only once the new Sheet has everything');
+});
+
+test('a wrong passphrase stays on record through failures that say nothing about it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const store = fakeStore({ meta: linkedMeta, expenses: [exp('a', 1)], outbox: [{ kind: 'expense', id: 'a' }] });
+  let answer;
+  const sync = mk(store, fakeFetch(() => answer()));
+  const push = async (at, fn) => {
+    t.mock.timers.setTime(at);
+    answer = fn;
+    const r = await sync.push();
+    return [r.error, store.meta.lastError, store.meta.lastErrorDetail, store.meta.failingSince, store.meta.failedAt];
+  };
+  const offline = () => { throw new TypeError('offline'); };
+  assert.deepEqual(await push(1000, () => ({ ok: false, error: 'auth' })), ['auth', 'auth', null, 1000, 1000]);
+  assert.deepEqual(await push(2000, offline), ['network', 'auth', null, 1000, 2000]);
+  assert.deepEqual(await push(3000, () => reply({}, 502)), ['server', 'auth', null, 1000, 3000]);
+  assert.deepEqual(await push(4000, () => ({ ok: true, json: async () => { throw new SyntaxError('html'); } })), ['server', 'auth', null, 1000, 4000]);
+  assert.deepEqual(await push(5000, () => ({ ok: false, error: 'server' })), ['server', 'server', 'script', 1000, 5000], 'the script got past the passphrase');
+  assert.deepEqual(await push(6000, offline), ['network', 'network', 'network', 1000, 6000]);
+  await push(7000, () => ({ ok: false, error: 'auth' }));
+  assert.deepEqual(await push(8000, () => ({ ok: true })), [undefined, null, null, null, null]);
+});
+
+test('a chunk that lands proves the passphrase: a later chunk failing offline is a network error', async () => {
+  const many = Array.from({ length: 201 }, (_, i) => exp(`e${i}`, 1));
+  const store = fakeStore({ meta: { ...linkedMeta, lastError: 'auth' }, expenses: many, outbox: many.map((e) => ({ kind: 'expense', id: e.id })) });
+  const fetch = fakeFetch(() => { if (fetch.calls.length > 1) throw new TypeError('offline'); return { ok: true }; });
+  await mk(store, fetch).push();
+  assert.equal(store.meta.lastError, 'network');
+});
