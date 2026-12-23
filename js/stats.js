@@ -89,8 +89,10 @@ export function monthSummary(expenses, ym, todayISO) {
   const before = lastMonthSoFar(expenses, ym, todayISO);
   const fixed = fixedCosts(expenses, ym);
   // One of last month's bills is paid whatever day that was; fixedCosts() alone wants the usual day.
-  const known = new Set(lastBills(expenses, ym).map(billKey));
-  const paid = total(inMonth(expenses, ym).filter((e) => fixed.has(e.id) || known.has(billKey(e))));
+  // Bought again within the month it is a habit now, and runs on with the rest.
+  const single = once(inMonth(expenses, ym));
+  for (const b of lastBills(expenses, ym)) if (single.get(billKey(b))) fixed.add(single.get(billKey(b)).id);
+  const paid = total(inMonth(expenses, ym).filter((e) => fixed.has(e.id)));
   const due = current ? total(billsDue(expenses, ym)) : 0;
   const otherByEnd = days ? Math.round(((t - paid) / days) * daysInMonth(ym)) : 0;
   return {
@@ -136,16 +138,18 @@ export function usualMonth(expenses, ym, n = 3) {
 const noteKey = (e) => (e.note ?? '').trim().toLowerCase();
 const billKey = (e) => `${e.amount}|${e.categoryId}|${noteKey(e)}`;
 
+// Noted expenses by billKey: the expense when its key appears exactly once in the list, else null.
+function once(expenses) {
+  const seen = new Map();
+  for (const e of expenses) if (noteKey(e)) seen.set(billKey(e), seen.has(billKey(e)) ? null : e);
+  return seen;
+}
+
 // Bills: expenses whose amount, category and note appear exactly once in ym and in each of the two
 // months before, within 5 days of the same day of the month. A habit bought at the same price (a daily
 // coffee) repeats within a month, and a one-off that happens to match lands on a random day.
 // Returns the set of their ids so other insights can leave them out.
 export function fixedCosts(expenses, ym) {
-  const once = (es) => {
-    const seen = new Map();
-    for (const e of es) if (noteKey(e)) seen.set(billKey(e), seen.has(billKey(e)) ? null : e);
-    return seen;
-  };
   const before = [prevMonth(ym), prevMonth(prevMonth(ym))].map((m) => once(inMonth(expenses, m)));
   const day = (e) => Number(e.date.slice(8, 10));
   const recurs = ([k, e]) => e && before.every((b) => b.get(k) && Math.abs(day(b.get(k)) - day(e)) <= 5);

@@ -634,6 +634,14 @@ test('nothing left to send clears the failing clock with the error', async () =>
   assert.deepEqual([store.meta.lastError, store.meta.failingSince, store.meta.failedAt], [null, null, null]);
 });
 
+test('nothing left to send keeps a wrong passphrase: no request proved it right', async () => {
+  const store = fakeStore({ meta: { ...linkedMeta, lastError: 'auth', failingSince: 1000, failedAt: 2000 } });
+  const fetch = fakeFetch(() => ({ ok: true }));
+  await mk(store, fetch).push();
+  assert.equal(fetch.calls.length, 0);
+  assert.deepEqual([store.meta.lastError, store.meta.failingSince], ['auth', 1000]);
+});
+
 test('linking while a push clears what it sent: the old push does not stamp a sync on the new link', async () => {
   const store = fakeStore({ meta: linkedMeta, expenses: [exp('a', 5)], outbox: [{ kind: 'expense', id: 'a', updatedAt: 5 }] });
   const NEW = URL_.replace('AKfy', 'NEWX');

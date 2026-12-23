@@ -248,6 +248,13 @@ test('the forecast counts a bill once, whatever day it is paid', () => {
   assert.deepEqual(at8(), [0, 3000000, 2790000, 5790000], 'not yet paid');
 });
 
+test('the forecast paces a once-a-month expense that now repeats within the month', () => {
+  const futsal = (d) => ex(d, '19:00', 50000, 'cat-fun', { note: 'Futsal' });
+  const es = ['2026-09-09', '2026-10-09', '2026-11-09', '2026-12-02', '2026-12-04', '2026-12-06', '2026-12-08', '2026-12-10'].map(futsal);
+  const s = monthSummary(es, '2026-12', '2026-12-10');
+  assert.deepEqual([s.paid, s.due, s.projected], [0, 0, 775000]);
+});
+
 test('no forecast before day 5, though the month is still the current one', () => {
   const early = monthSummary(fixture, '2026-10', '2026-10-04');
   assert.deepEqual([early.current, early.projected], [true, null]);
