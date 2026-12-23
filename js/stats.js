@@ -77,17 +77,28 @@ export function lastMonthSoFar(expenses, ym, todayISO) {
   return before.filter((e) => e.date.slice(8, 10) <= todayISO.slice(8, 10));
 }
 
-// Headline numbers for the reports tab. projected is the month-end total at the current
-// daily pace, set only for the month in progress; diff is null when last month has nothing to compare.
+const FORECAST_DAY = 5; // earlier, a few days say too little, and a new or re-priced bill looks like daily spending
+
+// Headline numbers for the reports tab; diff is null when last month has nothing to compare.
+// projected is the month-end total, for the month in progress from FORECAST_DAY on, else null:
+// bills count once, paid or still due, and only the other spending runs on at its daily pace.
 export function monthSummary(expenses, ym, todayISO) {
   const t = total(inMonth(expenses, ym));
   const days = daysElapsed(ym, todayISO);
   const current = ym === todayISO.slice(0, 7);
   const before = lastMonthSoFar(expenses, ym, todayISO);
+  const fixed = fixedCosts(expenses, ym);
+  const paid = total(inMonth(expenses, ym).filter((e) => fixed.has(e.id)));
+  const due = current ? total(billsDue(expenses, ym)) : 0;
+  const otherByEnd = days ? Math.round(((t - paid) / days) * daysInMonth(ym)) : 0;
   return {
+    current,
+    paid,
+    due,
+    otherByEnd,
     perDay: days ? Math.round(t / days) : 0,
     diff: before.length ? t - total(before) : null,
-    projected: current ? Math.round((t / days) * daysInMonth(ym)) : null,
+    projected: current && days >= FORECAST_DAY ? paid + due + otherByEnd : null,
   };
 }
 

@@ -189,6 +189,26 @@ test('monthSummary: current month has a pace, a past one does not', () => {
   assert.deepEqual([future.perDay, future.projected, future.diff], [0, null, null]);
 });
 
+test('the month-end forecast counts bills once and paces only the rest', () => {
+  const bill = (d, amount, note) => ex(d, '09:00', amount, 'cat-bills', { note });
+  const es = [
+    ...['2026-10-01', '2026-11-01', '2026-12-01'].map((d) => bill(d, 3000000, 'Kos')),
+    ...['2026-09-20', '2026-10-20', '2026-11-20'].map((d) => bill(d, 400000, 'Listrik')),
+    ex('2026-12-02', '12:00', 100000, 'cat-food'), ex('2026-12-10', '12:00', 200000, 'cat-food'),
+  ];
+  const s = monthSummary(es, '2026-12', '2026-12-10');
+  assert.deepEqual([s.paid, s.due, s.otherByEnd], [3000000, 400000, 930000]);
+  assert.equal(s.projected, 4330000);
+  assert.equal(s.perDay, 330000, 'the plain average still counts everything');
+});
+
+test('no forecast before day 5, though the month is still the current one', () => {
+  const early = monthSummary(fixture, '2026-10', '2026-10-04');
+  assert.deepEqual([early.current, early.projected], [true, null]);
+  assert.notEqual(monthSummary(fixture, '2026-10', '2026-10-05').projected, null);
+  assert.equal(monthSummary(fixture, '2026-09', '2026-10-13').current, false);
+});
+
 test('weekdayAverages averages each weekday over the months ending with ym, up to today', () => {
   // 2026-10-05 and 2026-10-12 are Mondays; Sep 2026 has 4 Mondays, Oct up to the 13th has 2.
   const es = [ex('2026-10-05', '09:00', 60000, 'cat-food'), ex('2026-10-12', '09:00', 30000, 'cat-food'), ex('2026-10-20', '09:00', 999, 'cat-food')];

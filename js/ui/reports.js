@@ -46,11 +46,12 @@ const running = (days) => {
 
 function pace(all, ym, today, s) {
   const prev = shiftMonth(ym, -1);
-  const current = s.projected !== null;
+  const { current } = s;
+  const forecast = s.projected !== null;
   const days = dailyStrip(all, ym);
   const now = running(current ? days.slice(0, Number(today.slice(8, 10))) : days);
   const before = running(dailyStrip(all, prev));
-  const end = current ? s.projected : now.at(-1);
+  const end = s.projected ?? now.at(-1);
   const max = Math.max(end, s.diff === null ? 0 : before.at(-1)) * 1.08 || 1;
   const span = Math.max(days.length, before.length) - 1;
   const x = (i) => ((i / span) * CHART_W).toFixed(1);
@@ -60,9 +61,10 @@ function pace(all, ym, today, s) {
 
   const spent = s.diff === null ? '' : s.diff > 0 ? `<b>Rp ${formatNum(s.diff)} more</b> than` : s.diff < 0 ? `<b class="good">Rp ${formatNum(-s.diff)} less</b> than` : 'the same as';
   const versus = current ? `${monName(prev).slice(0, 3)} 1–${today.slice(8, 10).replace(/^0/, '')}` : monName(prev);
-  const lead = current
-    ? `${spent ? `${spent} ${versus}. ` : ''}At this pace, about <b>Rp ${short(s.projected)}</b> by month end.`
-    : spent ? `${spent.replace(/^./, (c) => c.toUpperCase())} ${versus}.` : `Rp ${formatNum(s.perDay)} a day on average.`;
+  const lead = [
+    spent && `${spent.replace(/^./, (c) => c.toUpperCase())} ${versus}.`,
+    forecast && `At this pace, about <b>Rp ${short(s.projected)}</b> by month end.`,
+  ].filter(Boolean).join(' ') || `Rp ${formatNum(s.perDay)} a day on average.`;
 
   const card = `<p class="lead">${lead}</p>
     <svg class="pc" viewBox="0 -10 ${CHART_W} ${CHART_H + 26}" aria-hidden="true">
@@ -70,13 +72,13 @@ function pace(all, ym, today, s) {
       ${s.diff === null ? '' : `<path d="${path(before)}" class="pv"/>`}
       <path d="${path(now)}L${x(last)},${CHART_H}L0,${CHART_H}Z" class="fl"/>
       <path d="${path(now)}" class="nw"/>
-      ${current ? `<path d="M${x(last)},${y(now[last])}L${x(days.length - 1)},${y(s.projected)}" class="pj"/>` : ''}
+      ${forecast ? `<path d="M${x(last)},${y(now[last])}L${x(days.length - 1)},${y(s.projected)}" class="pj"/>` : ''}
       <circle cx="${x(last)}" cy="${y(now[last])}" r="4.5" class="dt"/>
       <text x="0" y="${CHART_H + 16}">1</text>
       ${current ? `<text x="${x(last)}" y="${CHART_H + 16}" text-anchor="middle">Today</text>` : ''}
       <text x="${x(days.length - 1)}" y="${CHART_H + 16}" text-anchor="end">${days.length}</text>
     </svg>
-    <p class="key"><span><i class="k-nw"></i>${monName(ym)}</span>${s.diff === null ? '' : `<span><i class="k-pv"></i>${monName(prev)}</span>`}${current ? '<span><i class="k-pj"></i>Pace</span>' : ''}</p>`;
+    <p class="key"><span><i class="k-nw"></i>${monName(ym)}</span>${s.diff === null ? '' : `<span><i class="k-pv"></i>${monName(prev)}</span>`}${forecast ? '<span><i class="k-pj"></i>Pace</span>' : ''}</p>`;
 
   const detail = () => {
     const biggest = now.map((_, i) => [days[i], i]).filter(([v]) => v).sort((a, b) => b[0] - a[0]).slice(0, 3);
@@ -84,13 +86,16 @@ function pace(all, ym, today, s) {
       ['Spent', formatRp(now[last])],
       ['Days', now.length],
       ['Per day', formatRp(s.perDay)],
-      current && [`At this pace by ${monName(ym).slice(0, 3)} ${days.length}`, `<b>${formatRp(s.projected)}</b>`],
-    ]) + (s.diff === null ? '' : head(versus) + rows([
+    ]) + (forecast ? head(`By ${monName(ym).slice(0, 3)} ${days.length}, at this pace`) + rows([
+      s.paid && ['Bills paid', formatRp(s.paid)],
+      s.due && ['Bills still to come', formatRp(s.due)],
+      ['Other spending', formatRp(s.otherByEnd)],
+      ['Total', `<b>${formatRp(s.projected)}</b>`],
+    ]) + note('Other spending = spent so far, without bills, ÷ days so far × days in the month. Bills count once.') : '') + (s.diff === null ? '' : head(versus) + rows([
       ['Spent', formatRp(now[last] - s.diff)],
       ['Difference', delta(s.diff)],
       current && [`All of ${monName(prev)}`, formatRp(before.at(-1))],
-    ])) + head('Biggest days') + rows(biggest.map(([v, i]) => [dayMon(`${ym}-${String(i + 1).padStart(2, '0')}`), formatRp(v)]))
-      + (current ? note('At this pace = spent so far ÷ days so far × days in the month.') : '');
+    ])) + head('Biggest days') + rows(biggest.map(([v, i]) => [dayMon(`${ym}-${String(i + 1).padStart(2, '0')}`), formatRp(v)]));
   };
   return { title: 'Pace', card, detail };
 }
@@ -102,10 +107,9 @@ function safeToSpend(all, month, ym, today, fixed, s) {
   const usual = u.average;
   const spent = total(month);
   const bills = month.filter((e) => fixed.has(e.id));
-  const billsTotal = total(bills);
-  const current = s.projected !== null;
+  const billsTotal = s.paid;
+  const { current, due } = s;
   const dueList = current ? billsDue(all, ym) : [];
-  const due = total(dueList);
   const left = usual - spent - due;
   const dim = dailyStrip(all, ym).length;
   const daysLeft = dim - Number(today.slice(8, 10)) + 1;
