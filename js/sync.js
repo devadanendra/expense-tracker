@@ -11,6 +11,9 @@ const VALID = {
     && typeof e.categoryId === 'string' && typeof e.note === 'string',
   categories: (c) => typeof c.name === 'string',
 };
+// Every sync error field in meta, cleared once the backup works. failingSince is the first failure
+// since then, failedAt the latest.
+const NO_ERROR = { lastError: null, lastErrorDetail: null, failingSince: null, failedAt: null };
 const CHUNK = 200; // records per upsert: a big outbox (after link) never makes one request slow enough to time out
 // detail, on network/server failures only, says why for the sync row:
 // offline | timeout | network | http <status> | bad-reply | script.
@@ -69,8 +72,9 @@ export function createSync({ fetch, store }) {
     }
     if (gone.length) await store.clearOutbox(gone);
     // Nothing left to send: an error saved by an earlier attempt no longer applies.
-    if (!sent.length && meta.lastError && meta.lastError !== 'auth') await store.setMeta({ lastError: null, lastErrorDetail: null });
+    if (!sent.length && meta.lastError && meta.lastError !== 'auth') await store.setMeta(NO_ERROR);
 
+    let { failingSince } = meta;
     // Categories first (stable sort), so the Sheet never holds an expense before its category.
     // Chunks go one at a time; a failed one stops the push and leaves it and the rest queued.
     sent.sort((a, b) => (a[0].kind === 'expense') - (b[0].kind === 'expense'));
@@ -81,14 +85,18 @@ export function createSync({ fetch, store }) {
       const r = await call(meta.url, body);
       if (gen !== linkGen) return r;
       if (!r.ok) {
-        await store.setMeta({ lastError: r.error, lastErrorDetail: r.detail ?? null });
+        const now = Date.now();
+        await store.setMeta({
+          lastError: r.error, lastErrorDetail: r.detail ?? null, failingSince: failingSince ?? now, failedAt: now,
+        });
         return r;
       }
       // The store clears an entry only if its record is still at the sent updatedAt, atomically,
       // so a record re-edited mid-flight stays queued.
       await store.clearOutbox(chunk.map(([entry]) => entry));
       if (gen !== linkGen) return r;
-      await store.setMeta({ lastError: null, lastErrorDetail: null, lastSyncAt: Date.now() });
+      await store.setMeta({ ...NO_ERROR, lastSyncAt: Date.now() });
+      failingSince = null;
     }
     return { ok: true, pushed: sent.length };
   }
@@ -127,9 +135,7 @@ export function createSync({ fetch, store }) {
       for (const { id } of mergeRecords(remote, local).changed) queue.push({ kind, id });
     }
     linkGen++;
-    await store.saveLink({
-      passphrase: pass, linked: true, url, lastError: null, lastErrorDetail: null, lastSyncAt: Date.now(),
-    }, queue);
+    await store.saveLink({ ...NO_ERROR, passphrase: pass, linked: true, url, lastSyncAt: Date.now() }, queue);
     return { ok: true, pulled };
   }
 

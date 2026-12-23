@@ -105,7 +105,24 @@ const restoreCard = () => `<div class="card restore">
     </div>
   </div>`;
 
-const backupWarning = () => `<button class="bk" type="button" data-act="connect">${icon('cloud')}<span>Not backed up</span><b>Turn on</b></button>`;
+// What home says about a backup that is not working, or null. A wrong passphrase needs the owner, so
+// it shows at once. Anything else retries by itself and shows only once attempts a day apart failed
+// with no success between them: offline spells, or a failure right before days of not opening the
+// app, stay quiet.
+const DAY = 86400000;
+export function backupTrouble(meta, now = Date.now()) {
+  if (!meta.linked) return { text: 'Not backed up', action: 'Turn on', connect: true };
+  if (meta.lastError === 'auth') return { text: 'Backup stopped: wrong passphrase', action: 'Fix', connect: true };
+  if (!meta.lastError || !meta.failingSince || meta.failedAt - meta.failingSince < DAY) return null;
+  const days = Math.max(1, Math.floor((now - meta.failingSince) / DAY));
+  return { text: `Backup failing for ${days} day${days === 1 ? '' : 's'}`, action: 'Check', connect: false };
+}
+
+// Connecting has its own form; for the rest the sync row in Settings says why and retries.
+function backupWarning({ text, action, connect }) {
+  const inner = `${icon('cloud')}<span>${text}</span><b>${action}</b>`;
+  return connect ? `<button class="bk" type="button" data-act="connect">${inner}</button>` : `<a class="bk" href="#/settings">${inner}</a>`;
+}
 
 const installCard = () => `<div class="card install">
     <h2>Install Expense Tracker</h2>
@@ -201,12 +218,13 @@ export async function renderHome(root, state) {
   const month = inMonth(all, ym);
   const cats = new Map(categories.map((c) => [c.id, c]));
 
-  // Shown until linked, even with entries: the only sign on home that backup is paused.
+  // Shown until linked, even with entries: says on home that nothing is backed up.
   const restore = !meta.linked && !state.restoreDismissed ? restoreCard() : '';
   const nudge = !restore && installCardVisible() ? installCard() : ''; // the restore card wins
   const card = restore || nudge;
-  // Restore card dismissed ("Start fresh") with expenses on the phone: say they are not backed up.
-  const warn = !meta.linked && !restore && all.length ? backupWarning() : '';
+  // Unlinked, only once the restore card is dismissed ("Start fresh") and there is something to lose.
+  const trouble = meta.linked || (!restore && all.length) ? backupTrouble(meta) : null;
+  const warn = trouble ? backupWarning(trouble) : '';
   const list = state.homeSort === 'date' ? dayGroups(month, cats, (d) => dayLabel(d, today)) : ranked(month, cats, today, state.homeSort === 'asc');
   const body = warn + (month.length ? card + sortRow(state.homeSort) + list : restore || nudge + emptyMonth());
 

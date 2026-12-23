@@ -587,3 +587,43 @@ test('link skips pulled records a hand edit in the Sheet broke, keeps the rest',
   assert.deepEqual([...store.recs.expense.keys()], ['ok']);
   assert.deepEqual([...store.recs.category.keys()], ['c1']);
 });
+
+test('failingSince keeps the first failure, failedAt the latest; success and linking clear both', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const store = fakeStore({ meta: linkedMeta, expenses: [exp('a', 1)], outbox: [{ kind: 'expense', id: 'a' }] });
+  let up = false;
+  const fetch = fakeFetch((body) => {
+    if (body.op === 'pull') return { ok: true, expenses: [], categories: [] };
+    if (!up) throw new TypeError('offline');
+    return { ok: true };
+  });
+  const sync = mk(store, fetch);
+  const span = () => [store.meta.failingSince, store.meta.failedAt];
+  await sync.push();
+  assert.deepEqual(span(), [1000, 1000]);
+  t.mock.timers.setTime(5000);
+  await sync.push();
+  assert.deepEqual(span(), [1000, 5000]);
+  up = true;
+  await sync.push();
+  assert.deepEqual(span(), [null, null]);
+
+  up = false;
+  store.edit('expense', exp('a', 2));
+  await sync.push();
+  assert.deepEqual(span(), [5000, 5000]);
+  await sync.link(PASS, URL_);
+  assert.deepEqual(span(), [null, null]);
+});
+
+test('a push whose first chunk lands starts the failing clock anew', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 9000 });
+  const many = Array.from({ length: 201 }, (_, i) => exp(`e${i}`, 1));
+  const store = fakeStore({
+    meta: { ...linkedMeta, lastError: 'network', failingSince: 1000, failedAt: 1000 },
+    expenses: many, outbox: many.map((e) => ({ kind: 'expense', id: e.id })),
+  });
+  const fetch = fakeFetch(() => { if (fetch.calls.length > 1) throw new TypeError('offline'); return { ok: true }; });
+  assert.equal((await mk(store, fetch).push()).ok, false);
+  assert.equal(store.meta.failingSince, 9000);
+});

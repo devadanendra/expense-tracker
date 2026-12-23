@@ -7,7 +7,7 @@ import { DEFAULT_CATEGORIES, OTHER_ID } from './categories.js';
 
 const STORE = { expense: 'expenses', category: 'categories' };
 const META_KEY = 'meta';
-const META_DEFAULTS = { passphrase: null, linked: false, lastSyncAt: null, lastError: null };
+const META_DEFAULTS = { passphrase: null, linked: false, lastSyncAt: null, lastError: null, failingSince: null, failedAt: null };
 
 let opening = null;
 const open = () => (opening ??= db.openDB().catch((e) => { opening = null; throw e; }));
