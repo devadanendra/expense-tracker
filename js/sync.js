@@ -24,6 +24,9 @@ export const validUrl = (u) => /^https:\/\/script\.google\.com\/macros\/s\/[\w-]
 // The passphrase only ever travels in the POST body, never the URL, and is never logged.
 export function createSync({ fetch, store }) {
   let inflight = null;
+  // Bumped when link() saves a Sheet: a push begun before that carries the old URL and passphrase,
+  // so whatever it hears back says nothing about the outbox or errors of the new link.
+  let linkGen = 0;
 
   // POST one op. Resolves {ok:true, data} or {ok:false, error, detail?}; never rejects.
   async function call(url, payload) {
@@ -50,7 +53,8 @@ export function createSync({ fetch, store }) {
     return data?.error === 'auth' ? fail('auth') : fail('server', 'script');
   }
 
-  async function doPush() {
+  // One pass over the outbox. Stops without a trace once a link superseded it.
+  async function pushOnce(gen) {
     const meta = await store.getMeta();
     if (!meta.linked) return fail('unlinked');
     if (!validUrl(meta.url)) return fail('nourl');
@@ -75,6 +79,7 @@ export function createSync({ fetch, store }) {
       const body = { op: 'upsert', pass: meta.passphrase, expenses: [], categories: [] };
       for (const [{ kind }, rec] of chunk) body[kind === 'expense' ? 'expenses' : 'categories'].push(rec);
       const r = await call(meta.url, body);
+      if (gen !== linkGen) return r;
       if (!r.ok) {
         await store.setMeta({ lastError: r.error, lastErrorDetail: r.detail ?? null });
         return r;
@@ -82,9 +87,19 @@ export function createSync({ fetch, store }) {
       // The store clears an entry only if its record is still at the sent updatedAt, atomically,
       // so a record re-edited mid-flight stays queued.
       await store.clearOutbox(chunk.map(([entry]) => entry));
+      if (gen !== linkGen) return r;
       await store.setMeta({ lastError: null, lastErrorDetail: null, lastSyncAt: Date.now() });
     }
     return { ok: true, pushed: sent.length };
+  }
+
+  // A push superseded by a link starts over for the new Sheet, so its callers get that result.
+  async function doPush() {
+    for (;;) {
+      const gen = linkGen;
+      const r = await pushOnce(gen);
+      if (gen === linkGen) return r;
+    }
   }
 
   function push() {
@@ -92,6 +107,8 @@ export function createSync({ fetch, store }) {
     return inflight;
   }
 
+  // Merges the Sheet into the phone, saves the link and queues what the Sheet lacks or has older.
+  // Uploading that is left to the caller's next push, so a slow upload never holds up a restore.
   async function link(pass, url) {
     if (!validUrl(url)) return fail('nourl');
     const r = await call(url, { op: 'pull', pass });
@@ -100,19 +117,20 @@ export function createSync({ fetch, store }) {
     if (!Array.isArray(data.expenses) || !Array.isArray(data.categories)) return fail('server', 'bad-reply');
 
     let pulled = 0;
+    const queue = [];
     for (const [kind, readLocal, key] of KINDS) {
-      const { changed } = mergeRecords(await store[readLocal](), data[key].filter(VALID[key]));
+      const local = await store[readLocal]();
+      const remote = data[key].filter(VALID[key]);
+      const { changed } = mergeRecords(local, remote);
       if (changed.length) await store.putMany(kind, changed);
       pulled += changed.length;
+      for (const { id } of mergeRecords(remote, local).changed) queue.push({ kind, id });
     }
-    await store.setMeta({ passphrase: pass, linked: true, lastError: null, url });
-    await store.markAllDirty();
-    // Let a push already running finish so the marked entries go out in a fresh one.
-    if (inflight) await inflight.catch(() => {});
-    const p = await push();
-    return p.ok
-      ? { ok: true, pulled, pushed: p.pushed ?? 0 }
-      : { ok: true, pulled, pushed: 0, pushError: p.error };
+    linkGen++;
+    await store.saveLink({
+      passphrase: pass, linked: true, url, lastError: null, lastErrorDetail: null, lastSyncAt: Date.now(),
+    }, queue);
+    return { ok: true, pulled };
   }
 
   async function remoteCount(pass, url) {

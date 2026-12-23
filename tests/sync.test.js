@@ -40,9 +40,11 @@ function fakeStore({ meta = {}, expenses = [], categories = [], outbox = [] } = 
       s.putManyCalls.push([kind, list]);
       list.forEach((r) => recs[kind].set(r.id, r));
     },
-    markAllDirty: async () => {
-      for (const kind of ['expense', 'category'])
-        for (const [id, r] of recs[kind]) box.set(`${kind}:${id}`, { kind, id, updatedAt: r.updatedAt });
+    saveLink: async (patch, list) => {
+      Object.assign(m, patch);
+      for (const { kind, id } of list) {
+        if (!box.has(`${kind}:${id}`)) box.set(`${kind}:${id}`, { kind, id, updatedAt: recs[kind].get(id).updatedAt });
+      }
     },
     // Same contract as store.js: only absent ids, stamp kept, queued.
     importExpenses: async (list) => {
@@ -383,7 +385,7 @@ for (const [name, handler, want, detail] of [
   });
 }
 
-test('link merges then pushes', async () => {
+test('link merges, queues only what the Sheet lacks, and leaves the upload to the next push', async () => {
   const store = fakeStore({
     expenses: [exp('local1', 1)], categories: [cat('c1', 1)],
     outbox: [{ kind: 'expense', id: 'local1' }, { kind: 'category', id: 'c1' }],
@@ -391,18 +393,19 @@ test('link merges then pushes', async () => {
   const remote = [exp('r1', 1), exp('r2', 2), exp('r3', 3)];
   const fetch = fakeFetch((body) =>
     body.op === 'pull' ? { ok: true, expenses: remote, categories: [cat('c2', 2)] } : { ok: true });
-  const res = await mk(store, fetch).link(PASS, URL_);
-
-  assert.deepEqual(res, { ok: true, pulled: 4, pushed: 6 });
+  const sync = mk(store, fetch);
+  assert.deepEqual(await sync.link(PASS, URL_), { ok: true, pulled: 4 });
+  assert.deepEqual(fetch.calls.map((c) => c.body.op), ['pull'], 'link itself uploads nothing');
   assert.equal(store.recs.expense.size, 4);
   assert.equal(store.meta.passphrase, PASS);
   assert.equal(store.meta.linked, true);
   assert.equal(store.meta.lastError, null);
+  assert.deepEqual(await sync.push(), { ok: true, pushed: 2 });
   assert.deepEqual(fetch.calls.map((c) => c.body.op), ['pull', 'upsert']);
   assert.equal(fetch.calls[0].body.pass, PASS);
   const up = fetch.calls[1].body;
-  assert.deepEqual(up.expenses.map((e) => e.id).sort(), ['local1', 'r1', 'r2', 'r3']);
-  assert.deepEqual(up.categories.map((c) => c.id).sort(), ['c1', 'c2']);
+  assert.deepEqual(up.expenses.map((e) => e.id), ['local1']);
+  assert.deepEqual(up.categories.map((c) => c.id), ['c1']);
   assert.equal(store.box.size, 0);
 });
 
@@ -431,8 +434,10 @@ test('csv import on a wiped phone, then restore: the Sheet\'s newer edit and del
   assert.equal(await store.importExpenses(plan.expenses), 3);
 
   const fetch = fakeFetch((body) => (body.op === 'pull' ? { ok: true, expenses: sheet, categories: [] } : { ok: true }));
-  const res = await mk(store, fetch).link(PASS, URL_);
+  const sync = mk(store, fetch);
+  const res = await sync.link(PASS, URL_);
   assert.equal(res.pulled, 2);
+  await sync.push();
   const local = (id) => store.recs.expense.get(id);
   assert.equal(local('a').amount, 5000);
   assert.equal(local('b').deleted, true);
@@ -452,13 +457,17 @@ test('link writes only changed records and never overwrites newer local data', a
   const fetch = fakeFetch((body) => body.op === 'pull'
     ? { ok: true, expenses: [exp('a', 3, { amount: 1 }), exp('same', 5), exp('new', 1)], categories: [cat('c1', 2)] }
     : { ok: true });
-  const res = await mk(store, fetch).link(PASS, URL_);
+  const sync = mk(store, fetch);
+  const res = await sync.link(PASS, URL_);
   assert.equal(res.pulled, 1);
   assert.deepEqual(store.putManyCalls, [['expense', [exp('new', 1)]]]);
   assert.deepEqual(store.recs.expense.get('a'), newerLocal);
-  // local winners still reach the Sheet via markAllDirty
+  // local winners still reach the Sheet, and nothing it already has is sent again
+  await sync.push();
   const sent = fetch.calls[1].body.expenses.find((e) => e.id === 'a');
   assert.equal(sent.amount, 777);
+  assert.deepEqual(fetch.calls[1].body.expenses.map((e) => e.id), ['a']);
+  assert.deepEqual(fetch.calls[1].body.categories.map((c) => c.id), ['c1']);
 });
 
 test('link merges against local tombstones: a delete is not resurrected', async () => {
@@ -466,25 +475,88 @@ test('link merges against local tombstones: a delete is not resurrected', async 
   const store = fakeStore({ expenses: [tomb] });
   const fetch = fakeFetch((body) =>
     body.op === 'pull' ? { ok: true, expenses: [exp('a', 5)], categories: [] } : { ok: true });
-  const res = await mk(store, fetch).link(PASS, URL_);
+  const sync = mk(store, fetch);
+  const res = await sync.link(PASS, URL_);
   assert.equal(res.pulled, 0);
+  await sync.push();
   assert.deepEqual(store.recs.expense.get('a'), tomb);
   assert.deepEqual(fetch.calls[1].body.expenses, [tomb]);
 });
 
-test('link still succeeds when the follow-up push fails; outbox keeps the changes', async () => {
+test('link still succeeds when the follow-up push fails; the outbox and lastError keep it', async () => {
   const store = fakeStore({ expenses: [exp('local1', 1)] });
   const fetch = fakeFetch((body) => {
     if (body.op === 'pull') return { ok: true, expenses: [exp('r1', 1)], categories: [] };
     throw new TypeError('offline');
   });
-  const res = await mk(store, fetch).link(PASS, URL_);
-  assert.deepEqual(res, { ok: true, pulled: 1, pushed: 0, pushError: 'network' });
+  const sync = mk(store, fetch);
+  assert.deepEqual(await sync.link(PASS, URL_), { ok: true, pulled: 1 });
+  assert.equal((await sync.push()).error, 'network');
   assert.equal(store.meta.linked, true);
   assert.equal(store.meta.passphrase, PASS);
   assert.equal(store.meta.lastError, 'network');
-  assert.deepEqual([...store.box.keys()].sort(), ['expense:local1', 'expense:r1']);
+  assert.deepEqual([...store.box.keys()], ['expense:local1']);
 });
+
+test('link to an emptied Sheet queues everything on the phone', async () => {
+  const store = fakeStore({
+    meta: linkedMeta, expenses: [exp('a', 5), exp('gone', 6, { deleted: true }), exp('csv', 0)], categories: [cat('c1', 0)],
+  });
+  const fetch = fakeFetch((body) => (body.op === 'pull' ? { ok: true, expenses: [], categories: [] } : { ok: true }));
+  const sync = mk(store, fetch);
+  assert.deepEqual(await sync.link(PASS, URL_), { ok: true, pulled: 0 });
+  await sync.push();
+  assert.deepEqual(fetch.calls[1].body.expenses.map((e) => e.id), ['a', 'gone', 'csv']);
+  assert.deepEqual(fetch.calls[1].body.categories.map((c) => c.id), ['c1']);
+});
+
+test('link sends a good local copy over a Sheet row a hand edit broke', async () => {
+  const store = fakeStore({ expenses: [exp('a', 5)] });
+  const fetch = fakeFetch((body) =>
+    body.op === 'pull' ? { ok: true, expenses: [exp('a', 5, { date: 'oops' })], categories: [] } : { ok: true });
+  const sync = mk(store, fetch);
+  await sync.link(PASS, URL_);
+  await sync.push();
+  assert.deepEqual(fetch.calls[1].body.expenses, [exp('a', 5)]);
+});
+
+test('link keeps an entry already queued, even one the Sheet has', async () => {
+  const entry = { kind: 'expense', id: 'a', updatedAt: 5 };
+  const store = fakeStore({ meta: linkedMeta, expenses: [exp('a', 5)], outbox: [entry] });
+  const fetch = fakeFetch(() => ({ ok: true, expenses: [exp('a', 5)], categories: [] }));
+  await mk(store, fetch).link(PASS, URL_);
+  assert.deepEqual([...store.box.values()], [entry]);
+});
+
+// A push begun before the link holds the old URL and passphrase, whatever it hears back.
+for (const [name, old] of [['succeeds', { ok: true }], ['fails', { ok: false, error: 'auth' }]]) {
+  test(`linking another Sheet during a push that ${name}: everything goes to the new Sheet, no stale error`, async () => {
+    const NEW = URL_.replace('AKfy', 'NEWX');
+    const store = fakeStore({ meta: linkedMeta, expenses: [exp('a', 5)], outbox: [{ kind: 'expense', id: 'a', updatedAt: 5 }] });
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const calls = [];
+    const metas = [];
+    const { setMeta } = store;
+    store.setMeta = (patch) => { metas.push(patch); return setMeta(patch); };
+    const sync = mk(store, async (url, init) => {
+      const { op, pass } = JSON.parse(init.body);
+      calls.push([url === NEW ? 'new' : 'old', op, pass]);
+      if (url !== NEW) await gate;
+      return reply(url !== NEW ? old : op === 'pull' ? { ok: true, expenses: [], categories: [] } : { ok: true });
+    });
+    const before = sync.push();
+    while (!calls.length) await null; // the old upload is on its way
+    await sync.link('new-pass', NEW);
+    const after = sync.push();
+    release();
+    assert.deepEqual(await before, { ok: true, pushed: 1 });
+    assert.deepEqual(await after, { ok: true, pushed: 1 });
+    assert.deepEqual(calls, [['old', 'upsert', PASS], ['new', 'pull', 'new-pass'], ['new', 'upsert', 'new-pass']]);
+    assert.equal(store.box.size, 0);
+    assert.ok(metas.every((m) => m.lastError === null), 'the old answer stores no error');
+  });
+}
 
 test('remoteCount returns the Sheet expense count', async () => {
   const fetch = fakeFetch((body) => (body.pass === PASS ? { ok: true, expenses: 42 } : { ok: false, error: 'auth' }));

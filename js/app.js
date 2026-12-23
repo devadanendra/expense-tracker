@@ -138,7 +138,7 @@ export async function render() {
 }
 
 // Store changes re-render once a burst of writes settles: link and push each fire several
-// (putMany, setMeta, markAllDirty, clearOutbox), and a CSV import one per new category.
+// (putMany, saveLink, clearOutbox, setMeta), and a CSV import one per new category.
 let renderTimer = 0;
 function renderSoon() {
   clearTimeout(renderTimer);
