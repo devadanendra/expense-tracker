@@ -236,3 +236,94 @@ test('chars maps each shown char to its caret position', () => {
   assert.equal(cs.map((x) => x.ch).join(''), '12.000');
   assert.deepEqual(cs.map((x) => x.pos), [1, 2, 2, 3, 4, 5]);
 });
+
+// Tap the digit at raw position `pos`, Backspace it and type `key` in its place.
+const swapDigit = (amount, pos, key) => {
+  const c = run(String(amount).split(''));
+  c.setCaret(pos);
+  c.press('back');
+  c.press(key);
+  return c;
+};
+
+test('replacing a leading digit keeps the zeros behind it', () => {
+  assert.equal(swapDigit(50000, 1, '7').value(), 70000);
+  assert.equal(swapDigit(105000, 1, '2').value(), 205000);
+  assert.equal(swapDigit(1000000, 1, '2').value(), 2000000);
+  const c = swapDigit(50000, 1, '7');
+  assert.equal(c.expression(), '70.000');
+  assert.equal(c.caret(), 1);
+  assert.equal(c.canSave(), true);
+});
+
+test('leading zeros show, grouped and tappable, while the caret is inside', () => {
+  const c = run('50000'.split(''));
+  c.setCaret(1);
+  c.press('back');
+  assert.equal(c.expression(), '0.000');
+  assert.deepEqual(c.chars().map((x) => [x.ch, x.pos]), [['0', 1], ['.', 1], ['0', 2], ['0', 3], ['0', 4]]);
+  assert.equal(c.value(), 0);
+  assert.equal(c.canSave(), false);
+  c.setCaret(2); // tapped another zero: still the same number
+  assert.equal(c.expression(), '0.000');
+});
+
+test('leading zeros go once the caret is back at the end', () => {
+  const c = run('105000'.split(''));
+  c.setCaret(1);
+  c.press('back');
+  assert.equal(c.expression(), '05.000');
+  assert.equal(c.value(), 5000);
+  c.setCaret(Infinity);
+  assert.equal(c.expression(), '5.000');
+  c.press('0');
+  assert.equal(c.value(), 50000);
+
+  const z = run('100'.split(''));
+  z.setCaret(1);
+  z.press('back');
+  z.setCaret(1);
+  z.press('0');
+  z.press('back');
+  z.setCaret(9);
+  assert.equal(z.expression(), '0');
+  z.press('5');
+  assert.equal(z.expression(), '5');
+});
+
+test('replacing a leading digit works in every number of an expression', () => {
+  const c = run([...'50000'.split(''), '+', ...'30000'.split('')]);
+  c.setCaret(1);
+  c.press('back');
+  assert.equal(c.expression(), '0.000 + 30.000');
+  c.press('7');
+  c.setCaret(7); // after the "3"
+  c.press('back');
+  c.press('4');
+  assert.equal(c.expression(), '70.000 + 40.000');
+  assert.equal(c.value(), 110000);
+});
+
+test('an operator typed inside a number keeps the zeros after it until the edit ends', () => {
+  const c = run('50000'.split(''));
+  c.setCaret(1);
+  c.press('+');
+  assert.equal(c.expression(), '5 + 0.000');
+  assert.equal(c.value(), 5);
+  c.press('2');
+  assert.equal(c.value(), 20005);
+});
+
+test('000 and the 12-digit cap count the zeros an edit left', () => {
+  const c = run('500000000000'.split(''));
+  c.setCaret(1);
+  c.press('back');
+  c.press('7');
+  assert.equal(c.value(), 700000000000);
+  const d = run('5000'.split(''));
+  d.setCaret(1);
+  d.press('back');
+  d.press('000');
+  assert.equal(d.expression(), '000.000');
+  assert.equal(d.caret(), 3);
+});

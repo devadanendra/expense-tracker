@@ -7,7 +7,7 @@ import { DEFAULT_CATEGORIES, OTHER_ID } from './categories.js';
 
 const STORE = { expense: 'expenses', category: 'categories' };
 const META_KEY = 'meta';
-const META_DEFAULTS = { passphrase: null, linked: false, lastSyncAt: null, lastError: null };
+const META_DEFAULTS = { passphrase: null, linked: false, lastSyncAt: null, lastError: null, failingSince: null, failedAt: null };
 
 let opening = null;
 const open = () => (opening ??= db.openDB().catch((e) => { opening = null; throw e; }));
@@ -132,9 +132,15 @@ export async function importExpenses(recs) {
   return n;
 }
 
-export const markAllDirty = () => write(['expenses', 'categories', 'outbox'], async (s) => {
-  for (const kind of Object.keys(STORE)) {
-    for (const rec of await db.getAll(s[STORE[kind]])) await mark(s, kind, rec);
+// Saves the link and queues what its Sheet still needs, all or nothing: linked without the queue,
+// the phone would call records backed up that the Sheet never got. Entries already queued stay.
+export const saveLink = (patch, recs) => write(['meta', 'expenses', 'categories', 'outbox'], async (s) => {
+  const cur = { ...META_DEFAULTS, ...(await db.get(s.meta, META_KEY)) };
+  await db.put(s.meta, { ...cur, ...patch }, META_KEY);
+  for (const { kind, id } of recs) {
+    if (await db.get(s.outbox, outboxKey(kind, id))) continue;
+    const rec = await db.get(s[STORE[kind]], id);
+    if (rec) await mark(s, kind, rec);
   }
 });
 

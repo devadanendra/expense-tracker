@@ -128,7 +128,7 @@ test('DEFAULT_CATEGORIES: 12 unique full records ordered 0-11', () => {
   assert.deepEqual(CATEGORY_COLORS, DEFAULT_CATEGORIES.map((c) => c.color));
 });
 
-test('quickPicks: repeats only, most first, then latest; same amount, category and note count as one', () => {
+test('quickPicks: repeats only, current habits first; same amount, category and note count as one', () => {
   const picks = quickPicks([
     ex('2026-10-01', '08:00', 25000, 'cat-food', { note: 'Coffee' }),
     ex('2026-10-02', '08:00', 25000, 'cat-food', { note: 'coffee ' }),
@@ -139,7 +139,7 @@ test('quickPicks: repeats only, most first, then latest; same amount, category a
     ex('2026-10-05', '20:00', 80000, 'cat-fun', { deleted: true }),
     ex('2025-08-01', '08:00', 5000, 'cat-food'),
     ex('2025-08-02', '08:00', 5000, 'cat-food'),
-  ], 8);
+  ], '2026-10-05', 8);
   assert.deepEqual(picks, [
     { amount: 25000, categoryId: 'cat-food', note: 'Coffee', count: 3 },
     { amount: 15000, categoryId: 'cat-transport', note: 'Bus', count: 2 },
@@ -149,8 +149,40 @@ test('quickPicks: repeats only, most first, then latest; same amount, category a
 
 test('quickPicks keeps at most n', () => {
   const many = Array.from({ length: 20 }, (_, i) => ex('2026-10-10', `${10 + i}:00`, 1000 * (i % 10 + 1), 'cat-food'));
-  assert.equal(quickPicks(many).length, 8);
-  assert.deepEqual(quickPicks(many, 2).map((p) => p.amount), [10000, 9000]);
+  assert.equal(quickPicks(many, '2026-10-10').length, 8);
+  assert.deepEqual(quickPicks(many, '2026-10-10', 2).map((p) => p.amount), [10000, 9000]);
+});
+
+// One expense a day apart by `step`, `n` of them, the last on `end`.
+const habit = (end, n, step, note) => Array.from({ length: n }, (_, i) =>
+  ex(new Date(Date.parse(end) - i * step * 86400000).toISOString().slice(0, 10), '08:00', 20000, 'cat-food', { note }));
+const notes = (es, today) => quickPicks(es, today).map((p) => p.note);
+
+test('quickPicks: a recent habit beats a larger old one, though the old one still wins on count', () => {
+  const es = [...habit('2026-10-01', 90, 1, 'Old'), ...habit('2026-12-20', 9, 1, 'New')];
+  assert.deepEqual(notes(es, '2026-12-20'), ['New', 'Old']);
+  assert.deepEqual(notes([...habit('2026-12-20', 60, 3, 'Every third day'), ...habit('2026-12-20', 9, 1, 'New')], '2026-12-20'), ['New', 'Every third day']);
+  assert.equal(notes([...habit('2026-12-20', 60, 3, 'Every third day'), ...habit('2026-12-20', 5, 1, 'New')], '2026-12-20')[0], 'Every third day');
+});
+
+test('quickPicks: a purchase counts half after 14 days', () => {
+  const two = [ex('2026-12-06', '08:00', 1000, 'cat-food'), ex('2026-12-06', '09:00', 1000, 'cat-food')]; // 0.5 + 0.5
+  const near = (d) => [ex('2026-12-19', '08:00', 2000, 'cat-food'), ex(d, '08:00', 2000, 'cat-food')]; // 0.95 + ...
+  const first = (es) => quickPicks(es, '2026-12-20')[0].amount;
+  assert.equal(first([...two, ...near('2026-10-20')]), 2000); // + 0.05: just over
+  assert.equal(first([...two, ...near('2026-09-20')]), 1000); // + 0.01: just under
+});
+
+test('quickPicks: future dates weigh the same as today, and equal weights go to the most recent', () => {
+  const pair = (amount, ...dates) => dates.map((d) => ex(d, '08:00', amount, 'cat-food'));
+  const today = '2026-12-20';
+  assert.deepEqual(quickPicks([...pair(1000, today, today), ...pair(2000, '2027-01-20', today)], today).map((p) => p.amount), [2000, 1000]);
+  assert.deepEqual(quickPicks([...pair(1000, today, today, today), ...pair(2000, '2027-06-20', '2027-06-20')], today).map((p) => p.amount), [1000, 2000]);
+  // The same days, entered in another order: a tie by weight whatever the rounding, so the later hour wins.
+  const days = ['2026-12-19', '2026-12-17', '2026-12-13', '2026-12-09', '2026-12-02', '2026-11-29', '2026-11-11'];
+  const a = days.map((d) => ex(d, '08:00', 1000, 'cat-food'));
+  const b = [...days].reverse().map((d) => ex(d, '09:00', 2000, 'cat-food'));
+  for (const es of [[...a, ...b], [...b, ...a]]) assert.equal(quickPicks(es, today)[0].amount, 2000);
 });
 
 test('byCategory counts expenses', () => {
@@ -162,6 +194,16 @@ test('lastMonthSoFar cuts last month at today for the month in progress, keeps a
   assert.deepEqual(ids(lastMonthSoFar(fixture, '2026-10', '2026-10-13')), ['2026-09-03', '2026-09-13']);
   assert.equal(lastMonthSoFar(fixture, '2026-10', '2026-11-02').length, 3);
   assert.equal(lastMonthSoFar(fixture, '2026-10', '2026-09-30').length, 0);
+});
+
+test('lastMonthSoFar: a finished February is compared with all of January', () => {
+  const es = [
+    ex('2027-01-10', '10:00', 2800000, 'cat-bills'), ex('2027-01-31', '10:00', 2000000, 'cat-shopping'),
+    ex('2027-02-10', '10:00', 2800000, 'cat-bills'),
+  ];
+  assert.equal(total(lastMonthSoFar(es, '2027-02', '2027-03-05')), 4800000);
+  assert.equal(monthSummary(es, '2027-02', '2027-03-05').diff, -2000000);
+  assert.equal(total(lastMonthSoFar(es, '2027-02', '2027-02-28')), 2800000, 'still in progress: the same days');
 });
 
 test('monthSummary: current month has a pace, a past one does not', () => {
@@ -177,6 +219,47 @@ test('monthSummary: current month has a pace, a past one does not', () => {
 
   const future = monthSummary(fixture, '2026-12', '2026-10-13');
   assert.deepEqual([future.perDay, future.projected, future.diff], [0, null, null]);
+});
+
+test('the month-end forecast counts bills once and paces only the rest', () => {
+  const bill = (d, amount, note) => ex(d, '09:00', amount, 'cat-bills', { note });
+  const es = [
+    ...['2026-10-01', '2026-11-01', '2026-12-01'].map((d) => bill(d, 3000000, 'Kos')),
+    ...['2026-09-20', '2026-10-20', '2026-11-20'].map((d) => bill(d, 400000, 'Listrik')),
+    ex('2026-12-02', '12:00', 100000, 'cat-food'), ex('2026-12-10', '12:00', 200000, 'cat-food'),
+  ];
+  const s = monthSummary(es, '2026-12', '2026-12-10');
+  assert.deepEqual([s.paid, s.due, s.otherByEnd], [3000000, 400000, 930000]);
+  assert.equal(s.projected, 4330000);
+  assert.equal(s.perDay, 330000, 'the plain average still counts everything');
+});
+
+test('the forecast counts a bill once, whatever day it is paid', () => {
+  const kos = (d) => ex(d, '09:00', 3000000, 'cat-bills', { note: 'Kos' });
+  const daily = Array.from({ length: 8 }, (_, i) => ex(`2026-12-0${i + 1}`, '12:00', 90000, 'cat-food'));
+  const past = ['2026-08-01', '2026-09-01', '2026-10-01', '2026-11-01'].map(kos);
+  const at8 = (...paid) => {
+    const s = monthSummary([...past, ...daily, ...paid.map(kos)], '2026-12', '2026-12-08');
+    return [s.paid, s.due, s.otherByEnd, s.projected];
+  };
+  assert.deepEqual(at8('2026-12-01'), [3000000, 0, 2790000, 5790000], 'on time');
+  assert.deepEqual(at8('2026-12-07'), at8('2026-12-01'), '6 days late');
+  assert.deepEqual(at8('2026-12-08'), at8('2026-12-01'), '7 days late');
+  assert.deepEqual(at8(), [0, 3000000, 2790000, 5790000], 'not yet paid');
+});
+
+test('the forecast paces a once-a-month expense that now repeats within the month', () => {
+  const futsal = (d) => ex(d, '19:00', 50000, 'cat-fun', { note: 'Futsal' });
+  const es = ['2026-09-09', '2026-10-09', '2026-11-09', '2026-12-02', '2026-12-04', '2026-12-06', '2026-12-08', '2026-12-10'].map(futsal);
+  const s = monthSummary(es, '2026-12', '2026-12-10');
+  assert.deepEqual([s.paid, s.due, s.projected], [0, 0, 775000]);
+});
+
+test('no forecast before day 5, though the month is still the current one', () => {
+  const early = monthSummary(fixture, '2026-10', '2026-10-04');
+  assert.deepEqual([early.current, early.projected], [true, null]);
+  assert.notEqual(monthSummary(fixture, '2026-10', '2026-10-05').projected, null);
+  assert.equal(monthSummary(fixture, '2026-09', '2026-10-13').current, false);
 });
 
 test('weekdayAverages averages each weekday over the months ending with ym, up to today', () => {

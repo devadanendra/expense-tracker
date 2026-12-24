@@ -1,7 +1,7 @@
 import { onInstallChange } from './install.js';
 import * as store from './store.js';
 import { createSync } from './sync.js';
-import { renderHome, localISO } from './ui/home.js';
+import { renderHome, rollMonth } from './ui/home.js';
 import { openEntrySheet } from './ui/entry-sheet.js';
 import { openFrequent } from './ui/frequent.js';
 import { renderReports } from './ui/reports.js';
@@ -9,10 +9,11 @@ import { renderSearch } from './ui/search.js';
 import { renderCategories } from './ui/categories.js';
 import { renderSettings, openPassphrase } from './ui/settings.js';
 
-// Shared UI state. ym is the selected month ('YYYY-MM'), set in boot(); reportSlide is the reports
-// insight on show and reportCat the category it lists; homeSort orders transactions ('date', or by
-// amount 'desc' / 'asc') until the owner leaves them; query is the search text.
-export const state = { ym: '', restoreDismissed: false, reportSlide: 0, reportCat: null, homeSort: 'date', query: '' };
+// Shared UI state. ym is the selected month ('YYYY-MM') and realYm the actual one when last looked
+// at, both kept by rollMonth(); reportSlide is the reports insight on show and reportCat the
+// category it lists; homeSort orders transactions ('date', or by amount 'desc' / 'asc') until the
+// owner leaves them; query is the search text.
+export const state = { ym: '', realYm: '', restoreDismissed: false, reportSlide: 0, reportCat: null, homeSort: 'date', query: '' };
 
 // Opens the entry sheet (expense undefined = new). The view re-renders itself via store.onChange.
 export function openEntry(expense) {
@@ -97,6 +98,7 @@ let uaAnimated = false;
 export async function render() {
   const route = page();
   if (route !== '#/') state.homeSort = 'date';
+  rollMonth(state);
   const my = ++seq;
   const view = document.createElement('div');
   view.className = 'view';
@@ -138,7 +140,7 @@ export async function render() {
 }
 
 // Store changes re-render once a burst of writes settles: link and push each fire several
-// (putMany, setMeta, markAllDirty, clearOutbox), and a CSV import one per new category.
+// (putMany, saveLink, clearOutbox, setMeta), and a CSV import one per new category.
 let renderTimer = 0;
 function renderSoon() {
   clearTimeout(renderTimer);
@@ -156,7 +158,6 @@ async function route() {
 }
 
 export async function boot() {
-  state.ym = localISO().slice(0, 7);
   navigator.storage?.persist?.().catch(() => {});
   navigator.serviceWorker?.register('sw.js').catch((e) => console.error('service worker', e));
   try {
@@ -233,7 +234,7 @@ export async function boot() {
     history.replaceState(null, '', '#/');
     history.pushState({ sub: 1 }, '', hash);
   }
-  // Back from the background on a new day: refresh "Today" labels and the strip.
+  // Back from the background on a new day: refresh "Today" labels and the strip, and a new month.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     render();

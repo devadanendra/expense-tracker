@@ -68,24 +68,41 @@ function daysElapsed(ym, todayISO) {
   return ym === thisYm ? Number(todayISO.slice(8, 10)) : daysInMonth(ym);
 }
 
-// The month before ym over the same days, so a month in progress is not compared to a whole one.
+// The month before ym to compare it with: over the same days for the month in progress, all of it
+// for a past month (January's 31st counts against February), nothing for a future one.
 export function lastMonthSoFar(expenses, ym, todayISO) {
-  const prev = prevMonth(ym);
-  const cut = `${prev}-${pad(Math.min(daysElapsed(ym, todayISO), daysInMonth(prev)))}`;
-  return inMonth(expenses, prev).filter((e) => e.date <= cut);
+  const before = inMonth(expenses, prevMonth(ym));
+  const thisYm = todayISO.slice(0, 7);
+  if (ym !== thisYm) return ym < thisYm ? before : [];
+  return before.filter((e) => e.date.slice(8, 10) <= todayISO.slice(8, 10));
 }
 
-// Headline numbers for the reports tab. projected is the month-end total at the current
-// daily pace, set only for the month in progress; diff is null when last month has nothing to compare.
+const FORECAST_DAY = 5; // earlier, a few days say too little, and a new or re-priced bill looks like daily spending
+
+// Headline numbers for the reports tab; diff is null when last month has nothing to compare.
+// projected is the month-end total, for the month in progress from FORECAST_DAY on, else null:
+// bills count once, paid or still due, and only the other spending runs on at its daily pace.
 export function monthSummary(expenses, ym, todayISO) {
   const t = total(inMonth(expenses, ym));
   const days = daysElapsed(ym, todayISO);
   const current = ym === todayISO.slice(0, 7);
   const before = lastMonthSoFar(expenses, ym, todayISO);
+  const fixed = fixedCosts(expenses, ym);
+  // One of last month's bills is paid whatever day that was; fixedCosts() alone wants the usual day.
+  // Bought again within the month it is a habit now, and runs on with the rest.
+  const single = once(inMonth(expenses, ym));
+  for (const b of lastBills(expenses, ym)) if (single.get(billKey(b))) fixed.add(single.get(billKey(b)).id);
+  const paid = total(inMonth(expenses, ym).filter((e) => fixed.has(e.id)));
+  const due = current ? total(billsDue(expenses, ym)) : 0;
+  const otherByEnd = days ? Math.round(((t - paid) / days) * daysInMonth(ym)) : 0;
   return {
+    current,
+    paid,
+    due,
+    otherByEnd,
     perDay: days ? Math.round(t / days) : 0,
     diff: before.length ? t - total(before) : null,
-    projected: current ? Math.round((t / days) * daysInMonth(ym)) : null,
+    projected: current && days >= FORECAST_DAY ? paid + due + otherByEnd : null,
   };
 }
 
@@ -119,31 +136,37 @@ export function usualMonth(expenses, ym, n = 3) {
 }
 
 const noteKey = (e) => (e.note ?? '').trim().toLowerCase();
+const billKey = (e) => `${e.amount}|${e.categoryId}|${noteKey(e)}`;
+
+// Noted expenses by billKey: the expense when its key appears exactly once in the list, else null.
+function once(expenses) {
+  const seen = new Map();
+  for (const e of expenses) if (noteKey(e)) seen.set(billKey(e), seen.has(billKey(e)) ? null : e);
+  return seen;
+}
 
 // Bills: expenses whose amount, category and note appear exactly once in ym and in each of the two
 // months before, within 5 days of the same day of the month. A habit bought at the same price (a daily
 // coffee) repeats within a month, and a one-off that happens to match lands on a random day.
 // Returns the set of their ids so other insights can leave them out.
 export function fixedCosts(expenses, ym) {
-  const key = (e) => `${e.amount}|${e.categoryId}|${noteKey(e)}`;
-  const once = (es) => {
-    const seen = new Map();
-    for (const e of es) if (noteKey(e)) seen.set(key(e), seen.has(key(e)) ? null : e);
-    return seen;
-  };
   const before = [prevMonth(ym), prevMonth(prevMonth(ym))].map((m) => once(inMonth(expenses, m)));
   const day = (e) => Number(e.date.slice(8, 10));
   const recurs = ([k, e]) => e && before.every((b) => b.get(k) && Math.abs(day(b.get(k)) - day(e)) <= 5);
   return new Set([...once(inMonth(expenses, ym))].filter(recurs).map(([, e]) => e.id));
 }
 
-// Last month's bills not yet paid in ym: what the rest of a month in progress still owes.
-export function billsDue(expenses, ym) {
-  const key = (e) => `${e.amount}|${e.categoryId}|${noteKey(e)}`;
-  const paid = new Set(inMonth(expenses, ym).map(key));
+// The bills of the month before ym.
+function lastBills(expenses, ym) {
   const prev = prevMonth(ym);
   const bills = fixedCosts(expenses, prev);
-  return inMonth(expenses, prev).filter((e) => bills.has(e.id) && !paid.has(key(e)));
+  return inMonth(expenses, prev).filter((e) => bills.has(e.id));
+}
+
+// Last month's bills not yet paid in ym: what the rest of a month in progress still owes.
+export function billsDue(expenses, ym) {
+  const paid = new Set(inMonth(expenses, ym).map(billKey));
+  return lastBills(expenses, ym).filter((e) => !paid.has(billKey(e)));
 }
 
 // Notes entered more than once (case and spaces ignored), most frequent first, then biggest total.
@@ -192,22 +215,31 @@ export function standout(expenses, ym) {
   return best;
 }
 
+const HALF_LIFE = 14; // days for a purchase to count half as much in quickPicks
+
 // Expenses worth re-adding with one tap: each amount + category + note (case and spaces ignored)
-// entered more than once, most repeated first, then most recent. Keeps the latest note's spelling.
-export function quickPicks(expenses, n = 8) {
+// entered more than once, the current habits first, then most recent. A purchase weighs 1 today and
+// half as much every HALF_LIFE days, so a new habit soon passes an old one with more entries.
+// Keeps the latest note's spelling.
+export function quickPicks(expenses, todayISO, n = 8) {
+  const today = Date.parse(todayISO);
   const groups = new Map();
   for (const e of live(expenses)) {
     const note = (e.note ?? '').trim();
     const k = `${e.amount}|${e.categoryId}|${note.toLowerCase()}`;
     const at = `${e.date} ${e.time}`;
-    const g = groups.get(k) ?? { count: 0, at: '', pick: null };
+    const g = groups.get(k) ?? { count: 0, weight: 0, at: '', pick: null };
+    const age = Math.max(0, (today - Date.parse(e.date)) / 86400000);
     g.count++;
+    g.weight += 0.5 ** (age / HALF_LIFE);
     if (at >= g.at) Object.assign(g, { at, pick: { amount: e.amount, categoryId: e.categoryId, note } });
     groups.set(k, g);
   }
+  // The same dates added up in another order can differ in the last bits: rounding keeps them a tie.
+  const rank = (g) => Number(g.weight.toPrecision(12));
   return [...groups.values()]
     .filter((g) => g.count > 1)
-    .sort((a, b) => b.count - a.count || b.at.localeCompare(a.at))
+    .sort((a, b) => rank(b) - rank(a) || b.at.localeCompare(a.at))
     .slice(0, n)
     .map((g) => ({ ...g.pick, count: g.count }));
 }

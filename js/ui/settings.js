@@ -220,7 +220,9 @@ export function openPassphrase(mode) {
     }
     dlg.close();
     const done = restore || r.pulled ? `Restored ${plural(r.pulled, 'record')}` : 'Connected';
-    toast(r.pushError ? `${done} · ${UNREACHABLE}` : done);
+    toast(done);
+    // The upload of what the Sheet lacks runs behind the closed form; the sync row shows its errors.
+    syncNow().catch((e) => console.error(e));
   });
 }
 
