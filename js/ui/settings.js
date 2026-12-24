@@ -196,6 +196,7 @@ export function openPassphrase(mode) {
   }).catch(() => {});
   const say = sayIn(dlg, err);
   let count = null; // restore: the Sheet's expense count once it answered; Restore then links
+  let askedAt = -Infinity; // when it did: a tap already on its way must not answer the question
 
   function ask(n) {
     count = n;
@@ -221,7 +222,7 @@ export function openPassphrase(mode) {
 
   $('form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    if (ctl) return;
+    if (ctl || performance.now() - askedAt < 400) return;
     ctl = new AbortController();
     const { signal } = ctl;
     const [pass, u, check] = [input.value, url.value.trim(), restore && count === null];
@@ -248,6 +249,7 @@ export function openPassphrase(mode) {
     }
     if ('count' in r) {
       ask(r.count);
+      askedAt = performance.now();
       return submit.focus();
     }
     dlg.close();

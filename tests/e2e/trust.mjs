@@ -280,7 +280,10 @@ async function openForm(p, act = 'restore') {
 }
 const button = (p) => p.page.locator('dialog [type=submit]').evaluate((b) => [b.textContent, b.getAttribute('aria-busy')]);
 const submit = (p) => p.page.locator('dialog [type=submit]').click();
-const asked = (p) => p.page.waitForSelector('dialog .ask');
+const asked = async (p) => {
+  await p.page.waitForSelector('dialog .ask');
+  await sleep(STRAY); // the first moment of the question takes no answer
+};
 async function untouched(p, name) {
   const { expenses, meta, outbox } = await p.read();
   same(`${name}: nothing written, not linked, no toast, form gone`,
@@ -400,6 +403,23 @@ for (const [stage, how] of [['check', 'click'], ['read', 'click'], ['read', 'esc
   same('drag: the form is still sliding when the reply lands', await p.page.evaluate(() => window.__log), ['let go', 'answered', 'closed']);
   await untouched(p, 'reply during the drag close');
   await p.end('reply during the drag close');
+}
+// An impatient second tap, or Enter, that lands just after the reply must not answer the question.
+for (const how of ['tap', 'Enter']) {
+  const p = await phone({ recs: sheetRecs });
+  await openForm(p);
+  const at = await p.mid('dialog [type=submit]');
+  const go = () => (how === 'tap' ? p.tap(at) : p.page.keyboard.press('Enter'));
+  await go();
+  await p.page.waitForSelector('dialog .ask');
+  await go();
+  await sleep(STRAY);
+  same(`${how} right after the question appears: still asking, nothing read`,
+    [p.sheet.ops, await p.page.locator('dialog .ask').allTextContents()], [['count'], ['Your Sheet has 60 expenses. Restore them?']]);
+  if (await p.page.locator('dialog').count()) await go();
+  check(`${how} once it can be read: restores`, await p.seen('Restored 60 records'), await p.toasts());
+  await sleep(100);
+  await p.end(`${how} right after the question appears`);
 }
 // Once writing has begun every way of closing is refused, and a forced one still gets its toast.
 {
