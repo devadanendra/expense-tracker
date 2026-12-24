@@ -1,13 +1,14 @@
 import { onInstallChange } from './install.js';
 import * as store from './store.js';
 import { createSync } from './sync.js';
-import { renderHome, rollMonth } from './ui/home.js';
+import { formatRp } from './money.js';
+import { renderHome, rollMonth, forDay } from './ui/home.js';
 import { openEntrySheet } from './ui/entry-sheet.js';
 import { openFrequent } from './ui/frequent.js';
 import { renderReports } from './ui/reports.js';
 import { renderSearch } from './ui/search.js';
 import { renderCategories } from './ui/categories.js';
-import { renderSettings, openPassphrase } from './ui/settings.js';
+import { renderSettings, openPassphrase, toast } from './ui/settings.js';
 
 // Shared UI state. ym is the selected month ('YYYY-MM') and realYm the actual one when last looked
 // at, both kept by rollMonth(); reportSlide is the reports insight on show and reportCat the
@@ -17,8 +18,42 @@ export const state = { ym: '', realYm: '', restoreDismissed: false, reportSlide:
 
 // Opens the entry sheet (expense undefined = new). The view re-renders itself via store.onChange.
 export function openEntry(expense) {
-  openEntrySheet({ expense }).catch((e) => console.error(e));
+  openEntrySheet({
+    expense,
+    onDone: (saved) => saved && confirmSave(saved, expense ? 'saved' : 'added'),
+  }).catch((e) => console.error(e));
 }
+
+// Every save says so, and offers the way there when the month on show is not the expense's.
+function confirmSave({ amount, date }, verb) {
+  const ym = date.slice(0, 7);
+  rollMonth(state);
+  const elsewhere = NAV_ROUTES.includes(page()) && ym !== state.ym;
+  toast(`${formatRp(amount)} ${verb}${forDay(date)}`, elsewhere && {
+    label: 'View', run: () => showMonth(ym).catch((e) => console.error(e)),
+  });
+}
+
+// The toast outlives a page change, so View can be tapped anywhere.
+async function showMonth(ym) {
+  // A selection ends first, by its own back: its rows are not in the month to come.
+  if (history.state?.sel) {
+    await new Promise((done) => {
+      addEventListener('popstate', done, { once: true });
+      history.back();
+    });
+  }
+  rollMonth(state);
+  state.ym = ym;
+  if (!NAV_ROUTES.includes(page())) {
+    // Under an open entry sheet the page stays; the month waits on Transactions.
+    if (!history.state?.sheet) navigate('#/');
+    return;
+  }
+  await render();
+  scrollTo(0, 0);
+}
+
 // fetch is wrapped: an unbound window.fetch throws "Illegal invocation".
 export const sync = createSync({ fetch: (...a) => fetch(...a), store });
 

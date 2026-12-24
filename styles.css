@@ -521,6 +521,7 @@ textarea.note { height: auto; padding: 10px 14px; resize: vertical; font-size: 1
 .toast:empty { opacity: 0; }
 .toast button { pointer-events: auto; margin: -10px -8px -10px 12px; padding: 10px 8px; font: inherit; font-weight: 700; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 dialog .toast { top: 16px; bottom: auto; } /* above a bottom sheet, not over its buttons */
+body:has(.es) .toast { top: 8px; bottom: auto; } /* same over the entry sheet: its keypad stays clear */
 
 /* ---------- Page change (js/app.js render) ---------- */
 /* The new page fades in over the old one, which stays opaque so the background never shows

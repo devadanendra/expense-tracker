@@ -2,7 +2,7 @@ import * as store from '../store.js';
 import { quickPicks } from '../stats.js';
 import { formatNum } from '../money.js';
 import { icon } from '../icons.js';
-import { esc, chip, localISO, shortDate } from './home.js';
+import { esc, chip, localISO, forDay } from './home.js';
 import { toast } from './settings.js';
 
 const RADIUS = 130; // px from the + button's centre up to the top item's centre
@@ -131,8 +131,7 @@ export async function openFrequent({ plus, pointerId }) {
         amount: p.amount, categoryId: p.categoryId, note: p.note,
         date, time: new Date().toTimeString().slice(0, 5),
       });
-      const day = date === today ? '' : date === yesterday ? ' for yesterday' : ` for ${shortDate(date)}`;
-      toast(`${label(p)} · Rp ${formatNum(p.amount)} added${day}`, {
+      toast(`${label(p)} · Rp ${formatNum(p.amount)} added${forDay(date)}`, {
         label: 'Undo', run: () => store.deleteExpense(saved.id).catch((e) => console.error(e)),
       });
     } catch (e) {

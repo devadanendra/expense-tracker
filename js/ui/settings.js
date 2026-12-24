@@ -64,7 +64,8 @@ export function planImport(text, local, categories, now) {
 let toastEl;
 let toastTimer;
 // One polite live region. It moves into an open modal <dialog>, since the page behind one is inert.
-// action ({ label, run }) adds a button, such as Undo, that clears the toast when tapped.
+// action ({ label, run }) adds a button, such as Undo, that clears the toast when tapped. For its
+// first moment the button does nothing: it can appear right under the second half of a double tap.
 export function toast(msg, action) {
   if (!toastEl) {
     toastEl = document.createElement('p');
@@ -78,10 +79,12 @@ export function toast(msg, action) {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = action.label;
+    const shownAt = performance.now();
     b.addEventListener('click', () => {
+      if (performance.now() - shownAt < 400) return;
       toastEl.textContent = '';
       action.run();
-    }, { once: true });
+    });
     toastEl.append(b);
   }
   clearTimeout(toastTimer);
