@@ -171,7 +171,7 @@ export async function openEntrySheet({ expense, onDone } = {}) {
   }
 
   function remove() {
-    if (busy || !confirm('Delete this expense?')) return;
+    if (busy) return;
     run(() => store.deleteExpense(expense.id), 'delete');
   }
 

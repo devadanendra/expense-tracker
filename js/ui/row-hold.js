@@ -118,14 +118,25 @@ async function remove() {
   exit();
   try {
     for (const e of recs) await store.deleteExpense(e.id);
-    toast(`${recs.length === 1 ? '1 expense' : `${recs.length} expenses`} deleted`, {
-      label: 'Undo',
-      run: async () => {
-        try { for (const e of recs) await store.saveExpense(e); } catch (err) { console.error(err); }
-      },
-    });
+    toastDeleted(recs);
   } catch (err) {
     console.error(err);
     toast(`Couldn't delete: ${err.message ?? err}`);
   }
+}
+
+// After a delete here or in the entry sheet. Undo saves the records again as they were: the newer
+// stamp also brings them back in a Sheet that already got the delete.
+export function toastDeleted(recs) {
+  toast(`${recs.length === 1 ? '1 expense' : `${recs.length} expenses`} deleted`, {
+    label: 'Undo',
+    run: async () => {
+      try {
+        for (const e of recs) await store.saveExpense(e);
+      } catch (err) {
+        console.error(err);
+        toast(`Couldn't undo: ${err.message ?? err}`);
+      }
+    },
+  });
 }

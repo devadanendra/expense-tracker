@@ -6,6 +6,7 @@ import { renderHome, rollMonth, forDay } from './ui/home.js';
 import { openEntrySheet } from './ui/entry-sheet.js';
 import { openFrequent } from './ui/frequent.js';
 import { renderReports } from './ui/reports.js';
+import { toastDeleted } from './ui/row-hold.js';
 import { renderSearch } from './ui/search.js';
 import { renderCategories } from './ui/categories.js';
 import { renderSettings, openPassphrase, toast } from './ui/settings.js';
@@ -20,7 +21,7 @@ export const state = { ym: '', realYm: '', restoreDismissed: false, reportSlide:
 export function openEntry(expense) {
   openEntrySheet({
     expense,
-    onDone: (saved) => saved && confirmSave(saved, expense ? 'saved' : 'added'),
+    onDone: (saved) => (saved ? confirmSave(saved, expense ? 'saved' : 'added') : toastDeleted([expense])),
   }).catch((e) => console.error(e));
 }
 
