@@ -88,8 +88,8 @@ function inPage() {
 }
 
 // A phone with these expenses, and its Sheet: { recs, ops, wait: a promise replies wait for }.
-async function phone({ local = [], recs = [] } = {}) {
-  const ctx = await browser.newContext({ viewport: SIZE, hasTouch: true, serviceWorkers: 'block' });
+async function phone({ local = [], recs = [], size = SIZE } = {}) {
+  const ctx = await browser.newContext({ viewport: size, hasTouch: true, serviceWorkers: 'block' });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -129,6 +129,9 @@ async function phone({ local = [], recs = [] } = {}) {
     add: async () => { await page.locator('.nav .p').click(); await page.waitForSelector('.es .sheet'); await sleep(260); },
     edit: async (id) => { await page.locator(`.row[data-id="${id}"]`).click(); await page.waitForSelector('.es .sheet'); await sleep(260); },
     setDate: (d) => page.locator('.es .dt-input').evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('change')); }, d),
+    mid: async (sel) => { const b = await page.locator(sel).first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; },
+    tap: (at) => page.touchscreen.tap(...at),
+    closed: () => page.waitForFunction(() => !document.querySelector('.es')),
     toastButton: async () => { await sleep(STRAY); await page.locator('.toast button').click({ timeout: 2000 }); },
     end: async (name) => {
       same(`${name}: history is clean and no page error or browser dialog`, [await page.evaluate(() => history.state), errors], [null, []]);
@@ -508,6 +511,86 @@ for (const height of [915, 640]) {
   await p.page.keyboard.press('Escape');
   await sleep(200);
   await p.end(`${height}px: + after a delete`);
+}
+
+// --- 4. Fingers in a hurry ---
+
+const long = Array.from({ length: 40 }, (_, i) => expense(`e${pad(i)}`, today, { time: `10:${59 - i}` }));
+const gone = async (p) => (await p.read()).expenses.filter((e) => e.deleted).map((e) => e.id);
+const titles = (p) => p.page.locator('.es h2').allTextContents();
+// Scrolled down, so there are rows from top to bottom: under Delete and under Save.
+async function longList(size) {
+  const p = await phone({ local: long, size });
+  await p.page.evaluate(() => scrollTo(0, 700));
+  await p.edit('e15');
+  return p;
+}
+const rowAt = (p, at) => p.page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('.row'), at);
+for (const size of [SIZE, { width: 360, height: 640 }]) {
+  for (const gap of [60, 150, 280]) {
+    const name = `${size.height}px, ${gap} ms apart`;
+    let p = await longList(size);
+    const del = await p.mid('.es [data-act=delete]');
+    await p.tap(del);
+    await sleep(gap);
+    await p.tap(del);
+    await sleep(500);
+    same(`double tap on Delete, ${name}: one deleted, nothing opened, Undo there`, [await gone(p), await titles(p), await p.toast()], [['e15'], [], '1 expense deletedUndo']);
+    check(`double tap on Delete, ${name}: there was a row to open`, await rowAt(p, del));
+    await p.tap(await p.mid('.toast button'));
+    await sleep(150);
+    same(`double tap on Delete, ${name}: Undo works`, await gone(p), []);
+    await p.end(`double tap on Delete, ${name}`);
+
+    p = await longList(size);
+    const [x, y] = await p.mid('.es [data-act=save]');
+    await p.tap([x, y]);
+    await sleep(gap);
+    await p.tap([x - 10, y + 10]);
+    await sleep(500);
+    same(`double tap on Save, ${name}: nothing opened`, [await titles(p), await p.toast()], [[], 'Rp 12.000 saved']);
+    await p.end(`double tap on Save, ${name}`);
+  }
+}
+// Taps that mean something else must work, however soon after.
+for (const act of ['save', 'delete']) {
+  const p = await longList(SIZE);
+  const [at, plus] = [await p.mid(`.es [data-act=${act}]`), await p.mid('.nav .p')];
+  await p.tap(at);
+  await p.closed();
+  await p.tap(plus);
+  await sleep(200);
+  same(`+ straight after a ${act} opens the sheet`, await titles(p), ['New expense']);
+  await p.page.keyboard.press('Escape');
+  await sleep(200);
+  await p.end(`+ straight after a ${act}`);
+}
+{
+  const p = await longList(SIZE);
+  const del = await p.mid('.es [data-act=delete]');
+  await p.tap(del);
+  await p.closed();
+  await sleep(450);
+  await p.tap(del);
+  await sleep(200);
+  same('a tap where Delete was, half a second later, opens the row', await titles(p), ['Edit expense']);
+  await p.page.locator('.es [data-act=delete]').focus();
+  await p.page.keyboard.press('Enter');
+  await p.closed();
+  await p.tap(del);
+  await sleep(200);
+  same('a tap there straight after a delete by keyboard opens the row', await titles(p), ['Edit expense']);
+  same('both deletes went through', (await gone(p)).length, 2);
+  await p.page.locator('.es [data-act=save]').focus();
+  await p.page.keyboard.press('Enter');
+  await p.closed();
+  await p.page.locator('.nav .p').focus();
+  await p.page.keyboard.press('Enter');
+  await sleep(200);
+  same('+ by keyboard straight after a save by keyboard opens the sheet', await titles(p), ['New expense']);
+  await p.page.keyboard.press('Escape');
+  await sleep(200);
+  await p.end('later and keyboard');
 }
 
 await browser.close();

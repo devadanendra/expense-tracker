@@ -8,13 +8,16 @@ import { toast } from './settings.js';
 const RADIUS = 130; // px from the + button's centre up to the top item's centre
 const LIT = 41; // px radius of a circle under the finger, with its ring (28 + 6, ×1.2 in styles.css)
 const REACH = 48; // px around a circle's centre that still selects it while sliding
+const TWICE = 48; // px between the two taps of a double tap, at most
 
 let isOpen = false;
 
 // Lifting a held finger can still fire a click at whatever is under it (the ×, the dim, a list
-// row once the arc closes): swallow the one that follows.
-export function eatNextClick() {
+// row once the arc closes): swallow the one that follows. After a tap that closed a sheet, pass its
+// click: then only one near it is swallowed, the other half of a double tap.
+export function eatNextClick(tap) {
   const eat = (e) => {
+    if (tap && Math.hypot(e.clientX - tap.clientX, e.clientY - tap.clientY) > TWICE) return;
     e.stopPropagation();
     e.preventDefault();
   };
