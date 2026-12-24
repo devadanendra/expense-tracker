@@ -134,9 +134,9 @@ export async function openFrequent({ plus, pointerId }) {
         amount: p.amount, categoryId: p.categoryId, note: p.note,
         date, time: new Date().toTimeString().slice(0, 5),
       });
-      toast(`${label(p)} · Rp ${formatNum(p.amount)} added${forDay(date)}`, {
+      toast(` · Rp ${formatNum(p.amount)} added${forDay(date)}`, {
         label: 'Undo', run: () => store.deleteExpense(saved.id).catch((e) => console.error(e)),
-      });
+      }, label(p));
     } catch (e) {
       console.error(e);
       toast(`Couldn't add: ${e.message ?? e}`);

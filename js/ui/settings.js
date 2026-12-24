@@ -66,7 +66,8 @@ let toastTimer;
 // One polite live region. It moves into an open modal <dialog>, since the page behind one is inert.
 // action ({ label, run }) adds a button, such as Undo, that clears the toast when tapped. For its
 // first moment the button does nothing: it can appear right under the second half of a double tap.
-export function toast(msg, action) {
+// name, such as a note of any length, goes before msg, cut to one line so the toast stays small.
+export function toast(msg, action, name) {
   if (!toastEl) {
     toastEl = document.createElement('p');
     toastEl.className = 'toast';
@@ -75,6 +76,11 @@ export function toast(msg, action) {
   }
   (document.querySelector('dialog[open]') ?? document.body).append(toastEl);
   toastEl.textContent = msg;
+  if (name) {
+    const s = document.createElement('span');
+    s.textContent = name;
+    toastEl.prepend(s);
+  }
   if (action) {
     const b = document.createElement('button');
     b.type = 'button';

@@ -613,6 +613,29 @@ for (const act of ['save', 'delete']) {
   await p.end('later and keyboard');
 }
 
+// --- 5. The longest note in the toast of a hold-+ add ---
+
+for (const size of [SIZE, { width: 360, height: 640 }]) {
+  const note = 'Makan siang bareng tim kantor dekat stasiun, '.repeat(3).slice(0, 120).trim();
+  const p = await phone({ local: [expense('a', today, { note }), expense('b', today, { note })], size });
+  await p.page.locator('.nav .p').click({ button: 'right' });
+  await p.page.locator('.fq-it').click();
+  await p.page.locator('.fq [data-when]').nth(1).click();
+  check(`long note, ${size.height}px: the toast has it all for a screen reader`, await p.seen(`${note} · Rp 12.000 added for yesterdayUndo`), await p.toasts());
+  await p.add();
+  const [toast, name, undo, head] = await Promise.all(['.toast', '.toast span', '.toast button', '.es h2'].map((s) => p.page.locator(s).boundingBox({ timeout: 1000 }).catch(() => null)));
+  check(`long note, ${size.height}px: the toast is clear of the title`, toast.y >= 0 && toast.y + toast.height <= head.y, [toast, head]);
+  // Only the note is cut: it keeps to its own line, and what follows it stays inside the toast.
+  check(`long note, ${size.height}px: amount, day and Undo are below it, uncut`, name && name.height < 25 && undo.y + undo.height <= toast.y + toast.height + 1 && undo.x + undo.width <= toast.x + toast.width, [toast, name, undo]);
+  await sleep(STRAY);
+  await p.tap(await p.mid('.toast button'));
+  await sleep(150);
+  same(`long note, ${size.height}px: Undo works`, (await gone(p)).length, 1);
+  await p.page.keyboard.press('Escape');
+  await sleep(200);
+  await p.end(`long note, ${size.height}px`);
+}
+
 await browser.close();
 console.log(bad ? `${bad} failed` : 'all passed');
 process.exit(bad ? 1 : 0);
