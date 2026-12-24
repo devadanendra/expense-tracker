@@ -538,6 +538,7 @@ for (const height of [915, 640]) {
 const long = Array.from({ length: 40 }, (_, i) => expense(`e${pad(i)}`, today, { time: `10:${59 - i}` }));
 const gone = async (p) => (await p.read()).expenses.filter((e) => e.deleted).map((e) => e.id);
 const titles = (p) => p.page.locator('.es h2').allTextContents();
+const notes = (p) => p.page.locator('.es .es-note').evaluateAll((els) => els.map((el) => el.value));
 // Scrolled down, so there are rows from top to bottom: under Delete and under Save.
 async function longList(size) {
   const p = await phone({ local: long, size });
@@ -572,6 +573,48 @@ for (const size of [SIZE, { width: 360, height: 640 }]) {
     await p.end(`double tap on Save, ${name}`);
   }
 }
+// More than two: every tap of the burst is part of it, however long it goes on.
+const burst = async (p, at, taps, gap) => {
+  for (let i = 0; i < taps; i++) {
+    if (i) await sleep(gap);
+    await p.tap(at);
+  }
+};
+for (const taps of [3, 4]) {
+  for (const gap of [80, 150, 250]) {
+    const name = `${taps} taps on Delete, ${gap} ms apart`;
+    const p = await longList(SIZE);
+    const del = await p.mid('.es [data-act=delete]');
+    await burst(p, del, taps, gap);
+    await sleep(500);
+    same(`${name}: one deleted, nothing opened, one toast`, [await gone(p), await titles(p), await p.toasts()], [['e15'], [], ['1 expense deletedUndo']]);
+    if (await p.page.locator('.es').count() === 0) {
+      check(`${name}: there was a row to open`, await rowAt(p, del));
+      await p.toastButton();
+      await sleep(150);
+      same(`${name}: Undo brings it back`, await gone(p), []);
+      await p.tap(del);
+      await sleep(200);
+      same(`${name}: a later tap there opens the row`, await titles(p), ['Edit expense']);
+    }
+    await p.page.keyboard.press('Escape');
+    await sleep(200);
+    await p.end(name);
+  }
+}
+{
+  const name = '4 taps on Save, 250 ms apart';
+  const p = await longList(SIZE);
+  const go = await p.mid('.es [data-act=save]');
+  await burst(p, go, 4, 250);
+  await sleep(500);
+  const written = (await p.read()).expenses.filter((e) => e.updatedAt !== 1000).map((e) => e.id);
+  same(`${name}: one written, nothing opened, one toast`, [written, await titles(p), await p.toasts()], [['e15'], [], ['Rp 12.000 saved']]);
+  check(`${name}: there was a row to open`, await rowAt(p, go));
+  await p.page.keyboard.press('Escape');
+  await sleep(200);
+  await p.end(name);
+}
 // Taps that mean something else must work, however soon after.
 for (const act of ['save', 'delete']) {
   const p = await longList(SIZE);
@@ -584,6 +627,16 @@ for (const act of ['save', 'delete']) {
   await p.page.keyboard.press('Escape');
   await sleep(200);
   await p.end(`+ straight after a ${act}`);
+}
+for (const [what, sel, want] of [['+', '.nav .p', [['e15'], ['New expense'], ['']]], ['Undo', '.toast button', [[], [], []]], ['a far row', '.row[data-id=e10]', [['e15'], ['Edit expense'], ['e10']]]]) {
+  const p = await longList(SIZE);
+  await burst(p, await p.mid('.es [data-act=delete]'), 3, 250);
+  await p.tap(await p.mid(sel));
+  await sleep(200);
+  same(`${what} straight after 3 taps on Delete works`, [await gone(p), await titles(p), await notes(p)], want);
+  await p.page.keyboard.press('Escape');
+  await sleep(200);
+  await p.end(`${what} after 3 taps on Delete`);
 }
 {
   const p = await longList(SIZE);

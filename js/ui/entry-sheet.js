@@ -156,7 +156,7 @@ export async function openEntrySheet({ expense, onDone } = {}) {
       return update();
     }
     close();
-    // A double tap on Save or Delete must not go on to open the row that was under the sheet.
+    // The rest of a burst of taps on Save or Delete must not open the row that was under the sheet.
     if (tap?.detail) eatNextClick(tap);
     onDone?.(out);
   }
