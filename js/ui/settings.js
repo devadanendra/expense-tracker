@@ -95,6 +95,8 @@ export function toast(msg, action) {
 
 // Bottom sheet: a modal <dialog> on <body>, as the category editor, so typed text survives view
 // re-renders. It removes itself on close and puts focus back on the opener's re-rendered twin.
+// Every way the owner closes it (button, backdrop, drag, and Escape or Android back, where the
+// browser does it) first fires 'cancel' on it, at the tap or release itself; preventing that keeps it open.
 export function openSheet(title, inner) {
   const opener = document.activeElement?.id;
   const dlg = document.createElement('dialog');
@@ -108,8 +110,9 @@ export function openSheet(title, inner) {
     </div>
     ${inner}
   </div>`;
+  const mayClose = () => dlg.dispatchEvent(new Event('cancel', { cancelable: true }));
   dlg.addEventListener('click', (ev) => {
-    if (ev.target === dlg || ev.target.closest('[data-act=close]')) dlg.close(); // backdrop or close
+    if ((ev.target === dlg || ev.target.closest('[data-act=close]')) && mayClose()) dlg.close(); // backdrop or close
   });
   dlg.addEventListener('close', () => {
     dlg.remove();
@@ -141,7 +144,7 @@ export function openSheet(title, inner) {
     const fling = drag.v > 0.5 && e.timeStamp - drag.t < 100 && dy > 16;
     drag = null;
     dlg.classList.remove('drag');
-    if (e.type === 'pointerup' && (dy > dlg.offsetHeight * 0.25 || fling)) {
+    if (e.type === 'pointerup' && (dy > dlg.offsetHeight * 0.25 || fling) && mayClose()) {
       follow(dlg.offsetHeight);
       setTimeout(() => dlg.close(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200);
     } else follow(0);
@@ -164,6 +167,10 @@ const sayIn = (dlg, el) => (msg) => {
 // Connect (sync row) or restore (home card, Settings row). A real <form> whose username is the web
 // app URL, so Chrome saves URL and passphrase together and fills both on a new phone. Neither is
 // in the public code; the passphrase only goes to sync and is never logged.
+// Closing the form while it works stops the work, until the first write: from then on it stays open
+// and the restore finishes. Chrome can still force it closed (a second Escape or back); the outcome
+// is then a toast. One check or restore runs at a time: the next waits for the last to end.
+let lastRun = Promise.resolve();
 export function openPassphrase(mode) {
   const restore = mode === 'restore';
   const verb = restore ? 'Restore' : 'Connect';
@@ -176,11 +183,11 @@ export function openPassphrase(mode) {
     <p class="es-err" role="alert" hidden></p>
     <div class="btns">
       <button class="btn primary" type="submit">${verb}</button>
-      <button class="btn" type="button" data-act="close" hidden>Cancel</button>
+      <button class="btn" type="button" data-act="close">Cancel</button>
     </div>
   </form>`);
   const $ = (s) => dlg.querySelector(s);
-  const [txt, url, input, err, submit, cancel] = ['.ce-txt', '[name=username]', '[name=password]', '.es-err', '[type=submit]', '[data-act=close].btn'].map($);
+  const [txt, url, input, err, submit] = ['.ce-txt', '[name=username]', '[name=password]', '.es-err', '[type=submit]'].map($);
   // A linked phone (reconnecting after a wrong passphrase) already knows its URL.
   store.getMeta().then((m) => {
     if (!m.url || url.value) return;
@@ -195,23 +202,45 @@ export function openPassphrase(mode) {
     txt.textContent = n === null ? PASS_HINT : `Your Sheet has ${plural(n, 'expense')}. Restore them?`;
     txt.classList.toggle('ask', n !== null);
     url.hidden = input.hidden = n !== null;
-    cancel.hidden = n === null;
   }
+
+  // The button says what is going on; label undefined = done.
+  function work(label) {
+    submit.textContent = label ?? verb;
+    submit.setAttribute('aria-busy', !!label);
+  }
+
+  let ctl = null; // while working: stops it
+  let writing = false;
+  function setWriting(on) {
+    writing = on;
+    for (const b of dlg.querySelectorAll('[data-act=close]')) b.disabled = on;
+  }
+  dlg.addEventListener('cancel', (ev) => (writing ? ev.preventDefault() : ctl?.abort()));
+  dlg.addEventListener('close', () => writing || ctl?.abort()); // in case Chrome closed it without a 'cancel'
 
   $('form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    if (submit.disabled) return;
-    submit.disabled = true;
+    if (ctl) return;
+    ctl = new AbortController();
+    const { signal } = ctl;
+    const [pass, u, check] = [input.value, url.value.trim(), restore && count === null];
     err.hidden = true;
+    work(check ? 'Checking…' : restore ? 'Restoring…' : 'Connecting…');
     let r;
     try {
-      const u = url.value.trim();
-      r = restore && count === null ? await sync.remoteCount(input.value, u) : await sync.link(input.value, u);
+      const run = lastRun.then(() => (check ? sync.remoteCount(pass, u, { signal })
+        : sync.link(pass, u, { signal, onWrite: () => setWriting(true) })));
+      lastRun = run.catch(() => {});
+      r = await run;
     } catch (e) {
       console.error(e);
       r = { ok: false, msg: `Couldn't ${verb.toLowerCase()}: ${e.message ?? e}` };
     }
-    submit.disabled = false;
+    if (signal.aborted) return; // the form is closing: nothing was written, nothing to say
+    ctl = null;
+    setWriting(false);
+    work();
     if (!r.ok) {
       ask(null);
       say(r.msg ?? FORM_ERRORS[r.error] ?? "Can't reach Google");

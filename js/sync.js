@@ -31,15 +31,22 @@ export function createSync({ fetch, store }) {
   // so whatever it hears back says nothing about the outbox or errors of the new link.
   let linkGen = 0;
 
+  // post(), but 'cancelled' once the owner aborted signal, even with the reply already in hand.
+  async function call(url, payload, signal) {
+    const r = await post(url, payload, signal);
+    return signal?.aborted ? fail('cancelled') : r;
+  }
+
   // POST one op. Resolves {ok:true, data} or {ok:false, error, detail?}; never rejects.
-  async function call(url, payload) {
+  async function post(url, payload, signal) {
+    const timeout = AbortSignal.timeout(60000); // a hung request must not block every later push (single flight)
     let res;
     try {
       res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // simple request: no CORS preflight
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(60000), // a hung request must not block every later push (single flight)
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (e) {
       return fail('network', globalThis.navigator?.onLine === false ? 'offline'
@@ -122,31 +129,37 @@ export function createSync({ fetch, store }) {
 
   // Merges the Sheet into the phone, saves the link and queues what the Sheet lacks or has older.
   // Uploading that is left to the caller's next push, so a slow upload never holds up a restore.
-  async function link(pass, url) {
+  // Aborting signal stops it with nothing written, until onWrite(); from there it runs to the end.
+  async function link(pass, url, { signal, onWrite } = {}) {
     if (!validUrl(url)) return fail('nourl');
-    const r = await call(url, { op: 'pull', pass });
+    const r = await call(url, { op: 'pull', pass }, signal);
     if (!r.ok) return r;
     const { data } = r;
     if (!Array.isArray(data.expenses) || !Array.isArray(data.categories)) return fail('server', 'bad-reply');
 
     let pulled = 0;
     const queue = [];
+    const writes = [];
     for (const [kind, readLocal, key] of KINDS) {
       const local = await store[readLocal]();
       const remote = data[key].filter(VALID[key]);
       const { changed } = mergeRecords(local, remote);
-      if (changed.length) await store.putMany(kind, changed);
+      if (changed.length) writes.push([kind, changed]);
       pulled += changed.length;
       for (const { id } of mergeRecords(remote, local).changed) queue.push({ kind, id });
     }
+    // Every read is done, so nothing comes between this last look at signal and the first write.
+    if (signal?.aborted) return fail('cancelled');
+    onWrite?.();
+    for (const [kind, recs] of writes) await store.putMany(kind, recs);
     linkGen++;
     await store.saveLink({ ...NO_ERROR, passphrase: pass, linked: true, url, lastSyncAt: Date.now() }, queue);
     return { ok: true, pulled };
   }
 
-  async function remoteCount(pass, url) {
+  async function remoteCount(pass, url, { signal } = {}) {
     if (!validUrl(url)) return fail('nourl');
-    const r = await call(url, { op: 'count', pass });
+    const r = await call(url, { op: 'count', pass }, signal);
     if (!r.ok) return r;
     return typeof r.data.expenses === 'number' ? { ok: true, count: r.data.expenses } : fail('server', 'bad-reply');
   }
