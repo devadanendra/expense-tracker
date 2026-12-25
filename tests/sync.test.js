@@ -409,6 +409,86 @@ test('link merges, queues only what the Sheet lacks, and leaves the upload to th
   assert.equal(store.box.size, 0);
 });
 
+// A cancel (the owner closing the form) at any point before the first write leaves the phone as it was.
+const untouched = (store) => {
+  assert.equal(store.putManyCalls.length, 0);
+  assert.equal(store.recs.expense.size, 0);
+  assert.equal(store.meta.linked, false);
+  assert.equal(store.meta.passphrase, null);
+  assert.equal(store.box.size, 0);
+};
+const sheetReply = { ok: true, expenses: [exp('r1', 1)], categories: [cat('c1', 1)] };
+// A slow reply, which its signal can abort first, as in the browser.
+const slow = (_, { signal }) => new Promise((ok, no) => {
+  setTimeout(ok, 100, reply(sheetReply));
+  signal.addEventListener('abort', () => no(signal.reason));
+});
+
+test('cancel before the reply stops the request; link and remoteCount say cancelled, not timeout', async () => {
+  for (const op of ['link', 'remoteCount']) {
+    const store = fakeStore();
+    const ctl = new AbortController();
+    let sent;
+    const res = mk(store, (url, init) => { sent = init.signal; return slow(url, init); })[op](PASS, URL_, { signal: ctl.signal });
+    ctl.abort();
+    assert.ok(sent.aborted, 'the request itself is stopped');
+    assert.deepEqual(await res, { ok: false, error: 'cancelled' });
+    untouched(store);
+  }
+});
+
+test('cancel with the reply already in hand: link and remoteCount say cancelled, nothing written', async () => {
+  for (const op of ['link', 'remoteCount']) {
+    const store = fakeStore();
+    const ctl = new AbortController();
+    const fetch = async () => ({ ok: true, status: 200, json: async () => { ctl.abort(); return op === 'link' ? sheetReply : { ok: true, expenses: 1 }; } });
+    assert.deepEqual(await mk(store, fetch)[op](PASS, URL_, { signal: ctl.signal }), { ok: false, error: 'cancelled' });
+    untouched(store);
+  }
+});
+
+test('cancel while link reads the phone, after the reply: nothing written', async () => {
+  for (const read of ['allExpenses', 'allCategories']) {
+    const store = fakeStore();
+    const ctl = new AbortController();
+    store[read] = async () => { ctl.abort(); return []; };
+    const onWrite = () => assert.fail('no write may begin');
+    assert.deepEqual(await mk(store, fakeFetch(() => sheetReply)).link(PASS, URL_, { signal: ctl.signal, onWrite }), { ok: false, error: 'cancelled' });
+    untouched(store);
+  }
+});
+
+test('a real timeout with a cancel signal around is still a timeout', async (t) => {
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    assert.equal(ms, 60000);
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(new DOMException('timed out', 'TimeoutError')));
+    return ctl.signal;
+  });
+  for (const op of ['link', 'remoteCount']) {
+    const store = fakeStore();
+    const { signal } = new AbortController();
+    assert.deepEqual(await mk(store, slow)[op](PASS, URL_, { signal }), { ok: false, error: 'network', detail: 'timeout' });
+    untouched(store);
+  }
+});
+
+test('a restore that is not cancelled says when writing begins, and a cancel from there on does not split it', async () => {
+  const store = fakeStore();
+  const ctl = new AbortController();
+  let begun = 0;
+  const onWrite = () => {
+    begun++;
+    untouched(store);
+    ctl.abort();
+  };
+  assert.deepEqual(await mk(store, fakeFetch(() => sheetReply)).link(PASS, URL_, { signal: ctl.signal, onWrite }), { ok: true, pulled: 2 });
+  assert.equal(begun, 1);
+  assert.equal(store.recs.expense.size, 1);
+  assert.equal(store.recs.category.size, 1);
+  assert.equal(store.meta.linked, true);
+});
+
 test('link stores the Sheet url it linked to', async () => {
   const store = fakeStore();
   const fetch = fakeFetch((body) => (body.op === 'pull' ? { ok: true, expenses: [], categories: [] } : { ok: true }));

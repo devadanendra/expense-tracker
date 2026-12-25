@@ -39,6 +39,13 @@ export function dayLabel(iso, todayISO, withYear = false) {
 // Entry sheet date row: '2026-10-16' -> '16 Oct 2026'.
 export const shortDate = (iso) => `${parts(iso)[2]} ${MONTHS[parts(iso)[1] - 1].slice(0, 3)} ${parts(iso)[0]}`;
 
+// How a toast names the day an expense went to: nothing for today.
+export function forDay(iso, todayISO = localISO()) {
+  if (iso === todayISO) return '';
+  const [y, m, d] = parts(todayISO);
+  return iso === localISO(new Date(y, m - 1, d - 1)) ? ' for yesterday' : ` for ${shortDate(iso)}`;
+}
+
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // A synced category color goes into style=""; anything but a hex color could smuggle extra CSS (url() beacons).

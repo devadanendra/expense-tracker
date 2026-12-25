@@ -5,6 +5,7 @@ import { OTHER_ID } from '../categories.js';
 import { NOTE_MAX } from '../csv.js';
 import { icon } from '../icons.js';
 import { esc, chip, localISO, shortDate } from './home.js';
+import { eatNextClick } from './frequent.js';
 
 const OP_LABELS = { AC: 'Clear', '÷': 'Divide', '×': 'Multiply', back: 'Backspace', '-': 'Minus', '+': 'Plus' };
 const FACES = { back: icon('backspace'), '-': '−' };
@@ -140,7 +141,7 @@ export async function openEntrySheet({ expense, onDone } = {}) {
 
   const press = (k) => { calc.press(k); update(); };
 
-  async function run(fn, verb) {
+  async function run(fn, verb, tap) {
     busy = true;
     err.hidden = true;
     update();
@@ -155,10 +156,13 @@ export async function openEntrySheet({ expense, onDone } = {}) {
       return update();
     }
     close();
+    // The rest of a burst of taps on Save or Delete must not open the row that was under the sheet.
+    if (tap?.detail) eatNextClick(tap);
     onDone?.(out);
   }
 
-  function save() {
+  // tap: the click that asked for it; none from the Enter key.
+  function save(tap) {
     if (busy || !calc.canSave()) return;
     run(() => store.saveExpense({
       ...(expense && { id: expense.id }),
@@ -167,12 +171,12 @@ export async function openEntrySheet({ expense, onDone } = {}) {
       date,
       time: expense?.time ?? nowHHMM(),
       note: note.value.trim(),
-    }), 'save');
+    }), 'save', tap);
   }
 
-  function remove() {
-    if (busy || !confirm('Delete this expense?')) return;
-    run(() => store.deleteExpense(expense.id), 'delete');
+  function remove(tap) {
+    if (busy) return;
+    run(() => store.deleteExpense(expense.id), 'delete', tap);
   }
 
   // Category panel: its own history entry, so Android back closes the panel, not the sheet.
@@ -244,8 +248,8 @@ export async function openEntrySheet({ expense, onDone } = {}) {
     if (d) date = d;
     switch (act) {
       case 'close': return close();
-      case 'save': return save();
-      case 'delete': return remove();
+      case 'save': return save(ev);
+      case 'delete': return remove(ev);
       case 'cats': return openPanel();
       case 'cal':
         picker.value = date;
